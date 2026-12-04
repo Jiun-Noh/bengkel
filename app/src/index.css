@@ -80,8 +80,24 @@ textarea {
 /* iOS Safari는 date/time 네이티브 컨트롤에 자체 여백을 더 얹어서,
    좁은 화면에서 지정한 padding까지 더해지면 박스 밖으로 삐져나올 수 있음 */
 input[type='date'],
-input[type='time'] {
+input[type='time'],
+input[type='month'] {
   padding: 10px 6px;
+  /* iOS Safari: 네이티브 모양이면 height/width:100%를 무시해서 옆 칸과 높이가 다르고
+     좁은 화면에서 옆 칸을 침범함 → 기본 모양을 끄고 다른 input과 같은 박스로 맞춤.
+     (탭하면 날짜 선택기는 그대로 뜸) */
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  line-height: 1.25;
+}
+
+/* iOS: appearance:none이면 값이 가운데 정렬되고, 빈 값일 때 높이가 줄어듦 */
+input[type='date']::-webkit-date-and-time-value,
+input[type='time']::-webkit-date-and-time-value,
+input[type='month']::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.25em;
 }
 
 input:disabled,
@@ -476,3 +492,7 @@ table.tabel-ringkas td.angka {
   width: 1%;
   padding-left: 10px;
 }
+
+/* <details> tanpa segitiga bawaan (Safari butuh ::-webkit-details-marker) */
+summary.tanpa-penanda { list-style: none; }
+summary.tanpa-penanda::-webkit-details-marker { display: none; }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from './contexts/AuthContext'
 import { useUI } from './contexts/UIContext'
 import { useRealtimeSync } from './hooks/useRealtimeSync'
@@ -33,6 +33,22 @@ export default function App() {
 
   useRealtimeSync(!!session)
 
+  // Tinggi header yang nempel di atas (bisa berubah kalau banner "Versi baru" muncul) disimpan di
+  // CSS var --tinggi-header, supaya bar lain yang ikut nempel (mis. pemilih bulan di Laporan)
+  // bisa pas di bawahnya tanpa ketutupan.
+  const pengamatHeader = useRef(null)
+  const ukurHeader = useCallback((el) => {
+    pengamatHeader.current?.disconnect()
+    pengamatHeader.current = null
+    if (!el) return
+    const set = () => document.documentElement.style.setProperty('--tinggi-header', el.offsetHeight + 'px')
+    set()
+    if (typeof ResizeObserver !== 'undefined') {
+      pengamatHeader.current = new ResizeObserver(set)
+      pengamatHeader.current.observe(el)
+    }
+  }, [])
+
   // Begitu login & peran sudah diketahui: tampilkan pembaruan yang belum dilihat di HP ini.
   const peran = profil?.peran
   useEffect(() => {
@@ -61,7 +77,7 @@ export default function App() {
 
   return (
     <div>
-      <div style={{ position: 'sticky', top: 0, zIndex: 10 }}>
+      <div ref={ukurHeader} style={{ position: 'sticky', top: 0, zIndex: 10 }}>
         <AppHeader onBukaPembaruan={() => setPopupPembaruan(semuaPembaruan(peran))} />
         {versiBaru && (
           <button className="banner-versi-baru" onClick={() => window.location.reload()}>

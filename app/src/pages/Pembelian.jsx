@@ -4,7 +4,8 @@ import { usePembelianQuery, usePembelianMutations } from '../hooks/usePembelian'
 import { useHutangSupplierQuery } from '../hooks/useHutangSupplier'
 import { useUI } from '../contexts/UIContext'
 import { formatRupiah } from '../lib/format'
-import { hariIniLokal } from '../lib/belanjaStok'
+import { hariIniLokal, urutTerbaru } from '../lib/belanjaStok'
+import PilihBulan from '../components/common/PilihBulan'
 
 // 🛒 Pembelian stok (khusus pemilik): belanja barang dagangan dicatat di sini, BUKAN di
 // Laporan → Pengeluaran. Satu simpan = stok bertambah + harga pokok dihitung ulang (rata-rata
@@ -52,6 +53,7 @@ export default function PembelianSection({ draft, setDraft }) {
   const [cari, setCari] = useState('')
   const [saving, setSaving] = useState(false)
   const [bulanLihat, setBulanLihat] = useState(hariIniLokal().substring(0, 7))
+  const [cariRiwayat, setCariRiwayat] = useState('') // diisi → cari di SEMUA bulan
   const [prosesId, setProsesId] = useState(null) // pembelian yang sedang dibatalkan / diterima
 
   const barangPerKode = useMemo(() => Object.fromEntries(barang.map((b) => [b.kode, b])), [barang])
@@ -94,10 +96,24 @@ export default function PembelianSection({ draft, setDraft }) {
     () =>
       pembelian
         .filter((p) => p.bulan === bulanLihat)
-        .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || (b.dibuatPada || '').localeCompare(a.dibuatPada || '')),
+        .sort(urutTerbaru),
     [pembelian, bulanLihat],
   )
   const totalBulan = pembelianBulan.reduce((s, p) => s + p.total, 0)
+  // Cari riwayat berdasarkan nama/kode barang atau supplier, di semua bulan (terbaru dulu).
+  // Tiap kata harus ada (urutan bebas): "motul 7100" cocok dengan "MOTUL 7100 10W40".
+  const hasilCariRiwayat = useMemo(() => {
+    const kataCari = cariRiwayat.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (!kataCari.length) return null
+    return pembelian
+      .filter((p) => {
+        const teks = [p.namaSupplier, ...p.items.flatMap((it) => [it.nama, it.kode, it.deskripsiAsli])]
+          .filter(Boolean).join(' ').toLowerCase()
+        return kataCari.every((k) => teks.includes(k))
+      })
+      .sort(urutTerbaru)
+  }, [pembelian, cariRiwayat])
+  const daftarRiwayat = hasilCariRiwayat ?? pembelianBulan
   // Pesanan yang belum datang — dari bulan mana pun, biar nggak kelupaan
   const pesananMenunggu = useMemo(
     () => pembelian.filter((p) => p.statusBarang === 'Dipesan').sort((a, b) => a.tanggal.localeCompare(b.tanggal)),
@@ -361,23 +377,54 @@ export default function PembelianSection({ draft, setDraft }) {
       )}
 
       <div className="card">
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0 }}>📋 Riwayat Pembelian</h2>
-          <input type="month" value={bulanLihat} onChange={(e) => e.target.value && setBulanLihat(e.target.value)} style={{ width: 'auto' }} />
+        <h2 style={{ margin: '0 0 8px' }}>📋 Riwayat Pembelian</h2>
+        <div style={{ position: 'relative', marginBottom: 8 }}>
+          <input
+            value={cariRiwayat}
+            onChange={(e) => setCariRiwayat(e.target.value)}
+            placeholder="🔍 Cari barang / supplier (semua bulan)…"
+            style={{ paddingRight: 36 }}
+            autoComplete="off"
+          />
+          {cariRiwayat && (
+            <button
+              type="button"
+              aria-label="Hapus pencarian"
+              onClick={() => setCariRiwayat('')}
+              style={{
+                position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
+                width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
+                background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
+              }}
+            >
+              ✕
+            </button>
+          )}
         </div>
-        <p style={{ fontSize: 13, color: '#555' }}>
-          {labelBulan(bulanLihat)}: <b>{pembelianBulan.length}</b> nota · Total <b>{formatRupiah(totalBulan)}</b>
-        </p>
+        {hasilCariRiwayat ? (
+          <p style={{ fontSize: 13, color: '#555' }}>
+            🔍 <b>{hasilCariRiwayat.length}</b> nota cocok di semua bulan · Total <b>{formatRupiah(hasilCariRiwayat.reduce((s, p) => s + p.total, 0))}</b>
+          </p>
+        ) : (
+          <>
+            <PilihBulan bulan={bulanLihat} onChange={setBulanLihat} />
+            <p style={{ fontSize: 13, color: '#555' }}>
+              {labelBulan(bulanLihat)}: <b>{pembelianBulan.length}</b> nota · Total <b>{formatRupiah(totalBulan)}</b>
+            </p>
+          </>
+        )}
         {isLoading && <p style={{ color: '#888' }}>Memuat…</p>}
-        {!isLoading && pembelianBulan.length === 0 && <p style={{ color: '#888', textAlign: 'center' }}>📭 Belum ada pembelian bulan ini.</p>}
-        {bulanLihat <= '2026-11' && (
+        {!isLoading && daftarRiwayat.length === 0 && (
+          <p style={{ color: '#888', textAlign: 'center' }}>{hasilCariRiwayat ? '🔍 Tidak ada pembelian yang cocok.' : '📭 Belum ada pembelian bulan ini.'}</p>
+        )}
+        {!hasilCariRiwayat && bulanLihat <= '2026-11' && (
           <p style={{ fontSize: 12, color: '#888' }}>
             ⓘ 📥 Data lama = belanja sebelum ada 🛒 Pembelian (dipindah dari Pengeluaran). Yang barangnya nggak bisa dipastikan masih ada di Laporan →
             Pengeluaran (kategori "Belanja Stok").
           </p>
         )}
         <div className="table-scroll" style={{ maxHeight: '60vh' }}>
-          {pembelianBulan.map((p) => (
+          {daftarRiwayat.map((p) => (
             <ItemPembelian key={p.id} p={p} sibuk={prosesId === p.id} onTerima={() => terima(p)} onBatal={() => batalkan(p)} />
           ))}
         </div>

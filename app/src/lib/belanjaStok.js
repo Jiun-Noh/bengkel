@@ -39,3 +39,13 @@ export function hariIniLokal() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+// Urutan daftar belanja/pengeluaran: tanggal terbaru dulu; tanggal sama → yang terakhir dicatat dulu
+// (dibuatPada); masih sama → id, biar urutannya selalu sama di semua layar & tiap kali dimuat.
+export function urutTerbaru(a, b) {
+  return (
+    (b.tanggal || '').localeCompare(a.tanggal || '') ||
+    (b.dibuatPada || '').localeCompare(a.dibuatPada || '') ||
+    String(b.id).localeCompare(String(a.id))
+  )
+}

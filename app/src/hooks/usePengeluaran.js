@@ -9,6 +9,7 @@ function kolomPengeluaranKeInternal(row) {
     deskripsi: row.deskripsi,
     nominal: row.nominal,
     bulan: row.bulan,
+    dibuatPada: row.created_at, // waktu dicatat — buat urutan kalau tanggalnya sama
   }
 }
 

@@ -10,7 +10,7 @@ import { useLemburQuery, useLemburMutations } from '../hooks/useLembur'
 import { useInvestorQuery, useInvestorMutations } from '../hooks/useInvestor'
 import { useBarangQuery } from '../hooks/useBarang'
 import { usePembelianQuery } from '../hooks/usePembelian'
-import { KATEGORI_BELANJA_STOK, cariBarangCocok, hariIniLokal, siapkanNormBarang } from '../lib/belanjaStok'
+import { KATEGORI_BELANJA_STOK, cariBarangCocok, hariIniLokal, siapkanNormBarang, urutTerbaru } from '../lib/belanjaStok'
 import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, waktuSekarang } from '../lib/format'
@@ -18,7 +18,7 @@ import { cetakSlipGaji } from '../lib/cetakSlipGaji'
 import { cetakSlipInvestor } from '../lib/cetakSlipInvestor'
 import { cetakKwitansiSupplier } from '../lib/cetakKwitansiSupplier'
 import Modal from '../components/common/Modal'
-import FilterPeriode from '../components/common/FilterPeriode'
+import PilihBulan, { bulanIniISO } from '../components/common/PilihBulan'
 import { SHOP } from '../lib/shopInfo'
 
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
@@ -49,11 +49,6 @@ export default function LaporanPage({ onBukaPembelian }) {
   }
 
   return <LaporanIsi pengaturan={pengaturan} riwayat={riwayat} simpanPengaturan={simpanPengaturan} onBukaPembelian={onBukaPembelian} />
-}
-
-function bulanIniISO() {
-  const s = new Date()
-  return s.getFullYear() + '-' + String(s.getMonth() + 1).padStart(2, '0')
 }
 
 // 'Belanja Stok' = belanja barang dagangan (bukan biaya → TIDAK dipotong dari Laba Bersih; modalnya
@@ -90,9 +85,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const { data: investorList = [] } = useInvestorQuery(true)
   const { tambahInvestor, ubahInvestor, hapusInvestor } = useInvestorMutations()
 
-  const [dari, setDari] = useState('')
-  const [sampai, setSampai] = useState('')
-  const [jenisGrafik, setJenisGrafik] = useState('tren') // 'tren' | 'jam'
+  const [jenisGrafik, setJenisGrafik] = useState('harian') // 'harian' | 'jam' | 'tahunan'
   const [pengSetting, setPengSetting] = useState({
     persenPemilik: pengaturan?.persenPemilik ?? 60,
     persenCadangan: pengaturan?.persenCadangan ?? 15,
@@ -136,10 +129,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const [formPembayaran, setFormPembayaran] = useState({ tanggal: hariIniLokal(), nominal: '' })
   const [savingPembayaran, setSavingPembayaran] = useState(false)
 
-  // Bulan yang lagi ditampilkan di seksi "penutupan bulanan" (Pengeluaran s/d Pembagian Laba
-  // Bersih) — bawaannya bulan berjalan, tapi bisa diganti ke bulan lalu lewat date picker di
-  // bawah, supaya pemilik bisa lihat lagi hasil bulan-bulan sebelumnya. Beda dari dari/sampai
-  // di atas (itu cuma buat grafik & kartu ringkasan penjualan paling atas).
+  // Bulan yang ditampilkan di SELURUH halaman Laporan (grafik, kartu, pengeluaran s/d pembagian
+  // laba bersih) — bawaannya bulan berjalan, bisa digeser ke bulan-bulan sebelumnya.
   const [bulanDipilih, setBulanDipilih] = useState(bulanIniISO())
   const [thnDipilih, blnDipilih] = bulanDipilih.split('-')
   const labelBulanIni = `${NAMA_BULAN[parseInt(blnDipilih, 10) - 1]} ${thnDipilih}`
@@ -187,7 +178,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   }
 
   const pengeluaranBulanIni = useMemo(
-    () => pengeluaran.filter((p) => p.bulan === bulanDipilih).sort((a, b) => b.tanggal.localeCompare(a.tanggal)),
+    () => pengeluaran.filter((p) => p.bulan === bulanDipilih).sort(urutTerbaru),
     [pengeluaran, bulanDipilih],
   )
 
@@ -206,6 +197,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
       kategori: LABEL_PEMBELIAN,
       deskripsi: uraianPembelian(p) + (p.namaSupplier ? ` · ${p.namaSupplier}` : ''),
       nominal: p.total,
+      dibuatPada: p.dibuatPada,
       pembelian: p,
     }))
     return [...pengeluaranBulanIni, ...barisPembelian]
@@ -214,7 +206,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           (!filterKategoriPengeluaran || p.kategori === filterKategoriPengeluaran) &&
           (!q || (p.deskripsi || '').toLowerCase().includes(q) || (p.kategori || '').toLowerCase().includes(q)),
       )
-      .sort((a, b) => b.tanggal.localeCompare(a.tanggal))
+      // sama dengan urutan di 🛒 Pembelian: tanggal ↓, lalu waktu dicatat ↓
+      .sort(urutTerbaru)
   }, [pengeluaranBulanIni, pembelianBulanIni, cariPengeluaran, filterKategoriPengeluaran])
   const pengeluaranDifilter = !!(cariPengeluaran.trim() || filterKategoriPengeluaran)
 
@@ -253,19 +246,6 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const hutangDifilter = !!(cariHutang.trim() || filterStatusHutang)
   const detailHutang = detailHutangId ? hutangSupplierUrut.find((h) => h.id === detailHutangId) : null
 
-  const dataFilter = useMemo(() => {
-    if (!dari && !sampai) return riwayat
-    // + 'T00:00:00' biar dibaca waktu lokal, bukan UTC (kalau UTC, hari "Dari" sendiri ikut tersaring).
-    const tglDari = dari ? new Date(dari + 'T00:00:00') : new Date('2000-01-01T00:00:00')
-    const tglSampai = sampai ? new Date(sampai + 'T00:00:00') : new Date()
-    tglSampai.setHours(23, 59, 59)
-    return riwayat.filter((r) => {
-      const t = ambilTanggalDariTeks(r.tgl)
-      if (!t) return true
-      return t >= tglDari && t <= tglSampai
-    })
-  }, [riwayat, dari, sampai])
-
   const dataBulanIni = useMemo(
     () =>
       riwayat.filter((r) => {
@@ -288,16 +268,27 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const totalGajiStaf = useMemo(() => daftarGajiStaf.reduce((s, x) => s + Math.max(0, x.total), 0), [daftarGajiStaf])
   const totalUangSakuMagang = useMemo(() => daftarUangSakuMagang.reduce((s, x) => s + Math.max(0, x.total), 0), [daftarUangSakuMagang])
 
-  // Metrik untuk grafik & kartu ringkasan atas — ikut filter periode Dari~Sampai (bebas dipilih user).
-  const ringkasan = useMemo(() => {
-    const omset = dataFilter.reduce((s, r) => s + (r.totalBarang || 0), 0)
-    const totalJasa = dataFilter.reduce((s, r) => s + (r.biayaJasa || 0), 0)
-    const labaBarang = dataFilter.reduce((s, r) => s + (r.labaBarang || 0), 0)
-    const labaKotor = labaBarang + totalJasa
-    return { omset, totalJasa, labaBarang, labaKotor }
-  }, [dataFilter])
+  // Pembanding buat kartu atas: bulan sebelumnya. Kalau yang dipilih bulan berjalan (belum
+  // selesai), dibandingkan dengan tanggal yang sama di bulan lalu (1–N), biar adil.
+  const perbandingan = useMemo(() => {
+    const [y, m] = bulanDipilih.split('-').map(Number)
+    const awalLalu = new Date(y, m - 2, 1)
+    const hariTerakhirLalu = new Date(y, m - 1, 0).getDate()
+    const batasHari = bulanDipilih === bulanIniISO() ? Math.min(new Date().getDate(), hariTerakhirLalu) : hariTerakhirLalu
+    const data = riwayat.filter((r) => {
+      const t = ambilTanggalDariTeks(r.tgl)
+      return t && t.getFullYear() === awalLalu.getFullYear() && t.getMonth() === awalLalu.getMonth() && t.getDate() <= batasHari
+    })
+    const namaBlnLalu = NAMA_BULAN[awalLalu.getMonth()]
+    return {
+      label: batasHari < hariTerakhirLalu ? `${batasHari > 1 ? '1–' : ''}${batasHari} ${namaBlnLalu.slice(0, 3)}` : `${namaBlnLalu} ${awalLalu.getFullYear()}`,
+      totalOmset: data.reduce((s, r) => s + (r.totalBayar || 0), 0),
+      labaKotor: data.reduce((s, r) => s + (r.labaBarang || 0) + (r.biayaJasa || 0), 0),
+      transaksi: data.length,
+    }
+  }, [riwayat, bulanDipilih])
 
-  // Kartu "Ringkasan Bulan Ini" — ikut bulanDipilih (bisa bulan lalu), bukan filter Dari~Sampai di atas.
+  // Kartu "Ringkasan Bulan Ini" — ikut bulanDipilih (bisa bulan lalu).
   const ringkasanBulanIni = useMemo(() => {
     const omset = dataBulanIni.reduce((s, r) => s + (r.totalBarang || 0), 0) // barang saja
     // Total tagihan (barang + jasa − diskon poin) — sama dengan "Total Semua Bayar" di Transaksi
@@ -530,35 +521,65 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
     }
   }
 
-  function backupExcel() {
+  // semua = true → seluruh transaksi (backup lengkap); false → cuma bulan yang dipilih.
+  function backupExcel(semua) {
     let isi = 'Tanggal\tPelanggan\tPlat\tNomor HP\tUraian\tTotal Bayar\tPembayaran\tUang Dibayarkan\tSisa Bayar\tMekanik\n'
-    dataFilter.forEach((r) => {
+    ;(semua ? riwayat : dataBulanIni).forEach((r) => {
       const uraian = (r.items || []).map((x) => `${x.nama}×${x.jumlah}`).join(', ') || r.namaJasa || 'Jasa'
       isi += `${r.tgl}\t${r.namaPelanggan}\t${r.platKendaraan}\t${r.nomorHP || '-'}\t${uraian}\t${r.totalBayar || 0}\t${r.caraBayar || 'Tunai'}\t${r.uangdibayarkan || 0}\t${r.sisaBayar || 0}\t${r.namaMekanik || '-'}\n`
     })
     const blob = new Blob([isi], { type: 'text/tab-separated-values;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = 'LaporanPenjualan_' + waktuSekarang().replace(/\//g, '-').replace(/ /g, '_') + '.xls'
+    a.download = 'LaporanPenjualan_' + (semua ? 'Semua_' : bulanDipilih + '_') + waktuSekarang().replace(/\//g, '-').replace(/ /g, '_') + '.xls'
     a.click()
   }
 
   return (
     <div>
+      <KotakPilihBulan bulan={bulanDipilih} onChange={setBulanDipilih} />
       <h1>💰 Laporan &amp; Pembagian Hasil (Pemilik)</h1>
 
       <div className="card">
-        <h2>📈 Ringkasan Penjualan &amp; Grafik</h2>
+        <h2>📈 Penjualan — {labelBulanIni}</h2>
 
-        <div style={{ margin: '10px 0', padding: 10, background: '#f0f8ff', borderRadius: 6 }}>
-          <strong>📅 Filter Periode Laporan</strong>
-          <FilterPeriode dari={dari} sampai={sampai} onChange={(d, s) => { setDari(d); setSampai(s) }}>
-            <button className="btn btn-blue btn-sm" onClick={backupExcel}>📥 Backup Excel</button>
-          </FilterPeriode>
+        <div className="summary-grid">
+          <KartuKpi
+            label="Total Omset"
+            nilai={formatRupiah(ringkasanBulanIni.totalOmset)}
+            sekarang={ringkasanBulanIni.totalOmset}
+            lalu={perbandingan.totalOmset}
+            bg="#e8f5e9" fg="#1b5e20"
+          />
+          <KartuKpi
+            label="Laba Kotor"
+            nilai={formatRupiah(ringkasanBulanIni.labaKotor)}
+            sekarang={ringkasanBulanIni.labaKotor}
+            lalu={perbandingan.labaKotor}
+            bg="#f3e5f5" fg="#4a148c"
+          />
+          <KartuKpi
+            label="Laba Bersih"
+            nilai={(ringkasanBulanIni.labaBersih < 0 ? '− ' : '') + formatRupiah(Math.abs(ringkasanBulanIni.labaBersih))}
+            sub="setelah gaji & biaya"
+            bg={ringkasanBulanIni.labaBersih < 0 ? '#fee2e2' : '#e0f2fe'}
+            fg={ringkasanBulanIni.labaBersih < 0 ? '#b91c1c' : '#075985'}
+          />
+          <KartuKpi
+            label="Transaksi"
+            nilai={`${dataBulanIni.length}×`}
+            sekarang={dataBulanIni.length}
+            lalu={perbandingan.transaksi}
+            bg="#fff3e0" fg="#e65100"
+          />
         </div>
+        <p style={{ fontSize: 11, color: '#888', margin: '-8px 0 12px' }}>
+          ▲▼ dibanding {perbandingan.label}
+          {bulanDipilih === bulanIniISO() && ' (tanggal yang sama, biar adil — bulan ini belum selesai)'}
+        </p>
 
-        <div className="row" style={{ marginBottom: 12 }}>
-          {[['tren', '📈 Tren'], ['jam', '⏰ Jam Ramai']].map(([v, label]) => (
+        <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+          {[['harian', '📈 Harian'], ['jam', '⏰ Jam Ramai'], ['tahunan', '📅 12 Bulan']].map(([v, label]) => (
             <button
               key={v}
               className="btn btn-sm"
@@ -570,33 +591,18 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           ))}
         </div>
 
-        <div className="card" style={{ marginBottom: 15 }}>
-          <p style={{ fontSize: 12, color: '#888', margin: '0 0 6px' }}>
-            {jenisGrafik === 'jam'
-              ? 'ⓘ Total per jam dari semua hari di periode terpilih — buat lihat jam berapa bengkel paling ramai.'
-              : `ⓘ Urut sesuai tanggal, ${rentangTren(dataFilter, dari, sampai)?.perHari === false ? 'per bulan' : 'per hari'} (otomatis menyesuaikan panjang periode).`}
-          </p>
-          <GrafikPenjualan data={dataFilter} jenis={jenisGrafik} dari={dari} sampai={sampai} />
-        </div>
+        <GrafikPenjualan key={jenisGrafik + bulanDipilih} riwayat={riwayat} dataBulan={dataBulanIni} jenis={jenisGrafik} bulan={bulanDipilih} />
 
-        <div className="summary-grid">
-          <RingkasCard label="Penjualan Barang" value={ringkasan.omset} bg="#e8f5e9" fg="#1b5e20" />
-          <RingkasCard label="Total Jasa" value={ringkasan.totalJasa} bg="#e3f2fd" fg="#0d47a1" />
-          <RingkasCard label="Laba Barang" value={ringkasan.labaBarang} bg="#fff3e0" fg="#e65100" />
-          <RingkasCard label="Laba Kotor" value={ringkasan.labaKotor} bg="#f3e5f5" fg="#4a148c" />
-        </div>
-
-        <div style={{ margin: '20px 0 0', padding: 10, background: '#fff', borderRadius: 6, border: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 13 }}>📅 Bulan Penutupan (Pengeluaran s/d Pembagian Laba Bersih):</strong>
-          <input type="month" value={bulanDipilih} onChange={(e) => setBulanDipilih(e.target.value)} style={{ width: 160 }} />
-          {bulanDipilih !== bulanIniISO() && (
-            <button className="btn btn-blue btn-sm" onClick={() => setBulanDipilih(bulanIniISO())}>↩️ Bulan Ini</button>
-          )}
-          <span style={{ fontSize: 12, color: '#888' }}>
-            ⓘ Beda dari filter grafik di atas — ini ganti bulan untuk seluruh perhitungan gaji & laba bersih di bawah.
-          </span>
-        </div>
-
+        {/* Jarang dipakai → dilipat, cuma tautan kecil sampai diketuk */}
+        <details style={{ marginTop: 10, textAlign: 'right' }}>
+          <summary className="tanpa-penanda" style={{ fontSize: 12, color: '#888', cursor: 'pointer', listStyle: 'none', display: 'inline-block', padding: '4px 0' }}>
+            📥 Backup Excel ▾
+          </summary>
+          <div className="row" style={{ gap: 6, marginTop: 6, justifyContent: 'flex-end' }}>
+            <button className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => backupExcel(false)}>{labelBulanIni}</button>
+            <button className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => backupExcel(true)}>Semua data</button>
+          </div>
+        </details>
         <div style={{ margin: '15px 0', padding: 15, background: '#fdf2f8', borderRadius: 6, border: '1px solid #fbcfe8' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
             <h3 style={{ margin: 0 }}>💸 Pengeluaran Bulan Ini — {labelBulanIni}</h3>
@@ -978,7 +984,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
         <div style={{ margin: '15px 0', padding: 15, background: '#fff8e1', borderRadius: 6 }}>
           <h3>📈 Ringkasan Bulan Ini — {labelBulanIni}</h3>
           <p style={{ fontSize: 12, color: '#888', marginTop: -8, marginBottom: 10 }}>
-            ⓘ Semua angka di kartu ini bulan berjalan saja (reset tiap awal bulan), tidak ikut filter periode di grafik atas. Total Omset = Total Semua Bayar di 🛒 Transaksi (bulan ini).
+            ⓘ Semua angka di kartu ini untuk bulan yang dipilih di atas. Total Omset = Total Semua Bayar di 🛒 Transaksi (bulan itu).
           </p>
           {(() => {
             const r = ringkasanBulanIni
@@ -2100,144 +2106,259 @@ function PembagianLabaBersih({
   )
 }
 
-function RingkasCard({ label, value, bg, fg }) {
+// Pemilih bulan untuk seluruh halaman Laporan. Bar-nya NEMPEL di bawah header waktu di-scroll
+// (halaman ini panjang — biar ganti bulan nggak perlu balik ke atas). Dibuat satu baris tipis
+// supaya nggak makan layar HP; keterangannya di luar bar, ikut ter-scroll.
+function KotakPilihBulan({ bulan, onChange }) {
   return (
-    <div style={{ padding: 12, background: bg, borderRadius: 6 }}>
-      <p style={{ fontSize: 13, color: fg }}>{label}</p>
-      <p style={{ fontSize: 18, fontWeight: 700, color: fg }}>{formatRupiah(value)}</p>
+    <>
+      <div
+        style={{
+          position: 'sticky', top: 'var(--tinggi-header, 0px)', zIndex: 9,
+          margin: '-14px -12px 0', padding: '8px 12px',
+          background: 'rgba(255,255,255,0.97)', borderBottom: '1px solid #e5e7eb', boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
+          display: 'flex', justifyContent: 'center',
+        }}
+      >
+        <PilihBulan bulan={bulan} onChange={onChange} ringkas />
+      </div>
+      <p style={{ fontSize: 12, color: '#888', margin: '6px 0 12px', textAlign: 'center' }}>
+        ⓘ Semua angka di halaman ini (grafik, pengeluaran, gaji, laba bersih) ikut bulan yang dipilih di atas.
+      </p>
+    </>
+  )
+}
+
+// Kartu angka utama + perubahan dibanding bulan lalu (▲/▼ %).
+function KartuKpi({ label, nilai, sub, sekarang, lalu, bg, fg }) {
+  let perubahan = null
+  if (lalu != null && sekarang != null) {
+    if (lalu > 0) {
+      const pct = Math.round(((sekarang - lalu) / lalu) * 100)
+      perubahan = { teks: `${pct > 0 ? '▲' : pct < 0 ? '▼' : '='} ${Math.abs(pct)}%`, warna: pct > 0 ? '#15803d' : pct < 0 ? '#b91c1c' : '#666' }
+    } else if (sekarang > 0) {
+      perubahan = { teks: '▲ baru', warna: '#15803d' }
+    }
+  }
+  return (
+    <div style={{ padding: 12, background: bg, borderRadius: 8, minWidth: 0 }}>
+      <p style={{ fontSize: 12, color: fg, margin: 0 }}>{label}</p>
+      <p style={{ fontSize: 17, fontWeight: 700, color: fg, margin: '2px 0', overflowWrap: 'anywhere' }}>{nilai}</p>
+      {perubahan && <p style={{ fontSize: 12, fontWeight: 600, color: perubahan.warna, margin: 0 }}>{perubahan.teks}</p>}
+      {sub && <p style={{ fontSize: 11, color: fg, opacity: 0.75, margin: 0 }}>{sub}</p>}
     </div>
   )
 }
 
+const NAMA_HARI = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab']
 
-const MAKS_HARI_TREN_HARIAN = 62 // periode sampai ~2 bulan ditampilkan per hari, lebih dari itu per bulan
+function isiKosong() {
+  return { transaksi: 0, barang: 0, jasa: 0, diskon: 0, bayar: 0 }
+}
+function tambahkan(d, r) {
+  d.transaksi += 1
+  d.barang += r.totalBarang || 0
+  d.jasa += r.biayaJasa || 0
+  d.diskon += r.diskonPoin || 0
+  d.bayar += r.totalBayar || 0
+}
 
-// Rentang sumbu-X grafik Tren: dari Dari~Sampai kalau diisi; kalau kosong ("Semua"), dari transaksi
-// paling lama sampai hari ini. null kalau nggak ada data sama sekali.
-function rentangTren(riwayat, dari, sampai) {
-  let awal = dari ? new Date(dari + 'T00:00:00') : null
-  if (!awal) {
+// Data grafik. Tiap titik: { pendek (label sumbu-X), panjang (judul rincian), ...isi }.
+//  'harian'  → tiap tanggal di bulan terpilih (tanggal tanpa transaksi tetap ada, nilai 0)
+//  'jam'     → total per jam dari semua hari di bulan terpilih (jam kosong di pinggir dibuang)
+//  'tahunan' → 12 bulan, berakhir di bulan terpilih
+function susunDataGrafik(riwayat, dataBulan, jenis, bulan) {
+  const [y, m] = bulan.split('-').map(Number)
+  if (jenis === 'jam') {
+    const titik = Array.from({ length: 24 }, (_, j) => ({
+      pendek: String(j).padStart(2, '0'),
+      panjang: `Jam ${String(j).padStart(2, '0')}:00–${String(j).padStart(2, '0')}:59`,
+      ...isiKosong(),
+    }))
+    dataBulan.forEach((r) => {
+      const jam = parseInt((r.tgl || '').split(' ')[1]?.slice(0, 2), 10)
+      if (jam >= 0 && jam < 24) tambahkan(titik[jam], r)
+    })
+    const pertama = titik.findIndex((t) => t.transaksi > 0)
+    if (pertama < 0) return []
+    const terakhir = titik.length - 1 - [...titik].reverse().findIndex((t) => t.transaksi > 0)
+    return titik.slice(pertama, terakhir + 1)
+  }
+  if (jenis === 'tahunan') {
+    const titik = []
+    const indeks = {}
+    for (let i = 11; i >= 0; i--) {
+      const t = new Date(y, m - 1 - i, 1)
+      indeks[`${t.getFullYear()}-${t.getMonth()}`] = titik.length
+      titik.push({
+        pendek: BULAN_PENDEK[t.getMonth()] + (t.getMonth() === 0 || i === 11 ? ` ${String(t.getFullYear()).slice(2)}` : ''),
+        panjang: `${NAMA_BULAN[t.getMonth()]} ${t.getFullYear()}`,
+        ...isiKosong(),
+      })
+    }
     riwayat.forEach((r) => {
       const t = ambilTanggalDariTeks(r.tgl)
-      if (t && (!awal || t < awal)) awal = t
+      const i = t && indeks[`${t.getFullYear()}-${t.getMonth()}`]
+      if (i != null) tambahkan(titik[i], r)
     })
+    return titik
   }
-  if (!awal) return null
-  const akhir = sampai ? new Date(sampai + 'T00:00:00') : new Date()
-  akhir.setHours(0, 0, 0, 0)
-  if (akhir < awal) return null
-  const jumlahHari = Math.round((akhir - awal) / 86400000) + 1
-  return { awal, akhir, perHari: jumlahHari <= MAKS_HARI_TREN_HARIAN }
-}
-
-// 'jam'  → total per jam (00–23) dari semua hari di periode — pola jam ramai.
-// 'tren' → urut kalender; per hari atau per bulan tergantung panjang periode. Hari/bulan tanpa
-//          transaksi tetap ditampilkan (nilai 0) supaya garis waktunya jujur.
-function ambilDataRingkasan(riwayat, jenis, dari, sampai) {
-  const kosong = () => ({ transaksi: 0, penjualan: 0, jasa: 0 })
-  if (jenis === 'jam') {
-    const data = {}
-    const urutanJam = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00')
-    urutanJam.forEach((jam) => { data[jam] = kosong() })
-    riwayat.forEach((r) => {
-      if (!r.tgl) return
-      const bagian = r.tgl.split(' ')
-      if (bagian.length < 2) return
-      // tgl berformat "DD/MM/YYYY HH:MM" — dibulatkan ke jamnya ("09:15" → "09:00")
-      const jam = bagian[1].substring(0, 2) + ':00'
-      if (data[jam]) {
-        data[jam].transaksi += 1
-        data[jam].penjualan += r.totalBarang || 0
-        data[jam].jasa += r.biayaJasa || 0
-      }
-    })
-    // Buang jam kosong di awal & akhir (di luar jam buka), jam kosong di tengah tetap ditampilkan.
-    const adaIsi = urutanJam.map((jam) => data[jam].transaksi > 0)
-    const pertama = adaIsi.indexOf(true)
-    if (pertama < 0) return []
-    const terakhir = adaIsi.lastIndexOf(true)
-    return urutanJam.slice(pertama, terakhir + 1).map((jam) => [jam, data[jam]])
-  }
-
-  const rentang = rentangTren(riwayat, dari, sampai)
-  if (!rentang) return []
-  const { awal, akhir, perHari } = rentang
-  const kunci = (t) => (perHari ? `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}` : `${t.getFullYear()}-${t.getMonth()}`)
-  const urutan = []
-  const data = {}
-  if (perHari) {
-    for (let t = new Date(awal); t <= akhir; t.setDate(t.getDate() + 1)) {
-      const k = kunci(t)
-      urutan.push([k, `${t.getDate()} ${NAMA_BULAN[t.getMonth()].slice(0, 3)}`])
-      data[k] = kosong()
-    }
-  } else {
-    for (let t = new Date(awal.getFullYear(), awal.getMonth(), 1); t <= akhir; t.setMonth(t.getMonth() + 1)) {
-      const k = kunci(t)
-      urutan.push([k, `${NAMA_BULAN[t.getMonth()].slice(0, 3)} ${t.getFullYear()}`])
-      data[k] = kosong()
-    }
-  }
-  riwayat.forEach((r) => {
-    const t = ambilTanggalDariTeks(r.tgl)
-    if (!t) return
-    const d = data[kunci(t)]
-    if (!d) return
-    d.transaksi += 1
-    d.penjualan += r.totalBarang || 0
-    d.jasa += r.biayaJasa || 0
+  const jumlahHari = new Date(y, m, 0).getDate()
+  const titik = Array.from({ length: jumlahHari }, (_, i) => {
+    const t = new Date(y, m - 1, i + 1)
+    return { pendek: String(i + 1), panjang: `${NAMA_HARI[t.getDay()]}, ${i + 1} ${BULAN_PENDEK[m - 1]} ${y}`, ...isiKosong() }
   })
-  return urutan.map(([k, label]) => [label, data[k]])
+  dataBulan.forEach((r) => {
+    const t = ambilTanggalDariTeks(r.tgl)
+    if (t) tambahkan(titik[t.getDate() - 1], r)
+  })
+  return titik
 }
 
-function GrafikPenjualan({ data, jenis, dari, sampai }) {
+const WARNA_BARANG = '#22c55e'
+const WARNA_JASA = '#3b82f6'
+const WARNA_PUDAR_BARANG = '#bbf7d0'
+const WARNA_PUDAR_JASA = '#bfdbfe'
+
+function rpPendek(v) {
+  if (!v) return 'Rp 0'
+  if (Math.abs(v) >= 1000000) return `${(v / 1000000).toFixed(1).replace('.', ',').replace(',0', '')}jt`
+  return `${Math.round(v / 1000)}rb`
+}
+
+// Grafik batang bertumpuk (Barang bawah + Jasa atas = total sehari). Ketuk batang → rincian di bawah
+// grafik (lebih enak di HP daripada tooltip kecil).
+function GrafikPenjualan({ riwayat, dataBulan, jenis, bulan }) {
   const canvasRef = useRef(null)
   const chartRef = useRef(null)
+  const daftar = useMemo(() => susunDataGrafik(riwayat, dataBulan, jenis, bulan), [riwayat, dataBulan, jenis, bulan])
+  const adaTransaksi = daftar.some((t) => t.transaksi > 0)
+
+  // Pilihan awal: hari ini (Harian, bulan berjalan) atau bulan terpilih (12 Bulan). Komponen ini
+  // di-remount (key) tiap ganti jenis/bulan, jadi pilihan ikut ter-reset.
+  const [pilih, setPilih] = useState(() => {
+    if (jenis === 'harian' && bulan === bulanIniISO()) return new Date().getDate() - 1
+    if (jenis === 'tahunan') return 11
+    return null
+  })
 
   useEffect(() => {
-    const daftar = ambilDataRingkasan(data, jenis, dari, sampai)
-    const label = daftar.map((x) => x[0])
-    const dataPenjualan = daftar.map((x) => x[1].penjualan)
-    const dataJasa = daftar.map((x) => x[1].jasa)
-    const jumlahTransaksi = daftar.map((x) => x[1].transaksi)
-    const labelPenuh = label.map((l, i) => `${l} (${jumlahTransaksi[i]})`)
-
     if (chartRef.current) chartRef.current.destroy()
-    if (!canvasRef.current) return
-
+    chartRef.current = null
+    if (!canvasRef.current || !adaTransaksi) return
     chartRef.current = new Chart(canvasRef.current, {
       type: 'bar',
       data: {
-        labels: labelPenuh,
+        labels: daftar.map((t) => t.pendek),
         datasets: [
-          { label: 'Penjualan Barang', data: dataPenjualan, backgroundColor: '#22c55e', borderRadius: 4 },
-          { label: 'Biaya Jasa', data: dataJasa, backgroundColor: '#3b82f6', borderRadius: 4 },
+          { label: 'Barang', data: daftar.map((t) => t.barang), backgroundColor: WARNA_BARANG, stack: 'a', borderRadius: 2 },
+          { label: 'Jasa', data: daftar.map((t) => t.jasa), backgroundColor: WARNA_JASA, stack: 'a', borderRadius: 2 },
         ],
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: {
-          legend: { position: 'top' },
-          tooltip: { callbacks: { label: (i) => `${i.dataset.label}: ${formatRupiah(i.raw)}` } },
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        onClick: (_e, el) => { if (el.length) setPilih(el[0].index) },
+        // Geser jari ke kiri/kanan di atas grafik → batang terpilih ikut pindah (scrub). Mouse cuma
+        // kalau tombolnya ditekan, biar di laptop pilihan nggak lompat-lompat waktu kursor lewat.
+        onHover: (e, el) => {
+          const n = e.native
+          const geser = n?.type?.startsWith('touch') || (n?.type === 'mousemove' && n.buttons === 1)
+          if (geser && el.length) setPilih(el[0].index)
         },
+        plugins: { legend: { display: false }, tooltip: { enabled: false } },
         scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { autoSkip: true, maxRotation: 0, font: { size: 10 }, autoSkipPadding: 4 },
+          },
           y: {
+            stacked: true,
             beginAtZero: true,
-            ticks: {
-              callback: (v) => (v === 0 ? 'Rp 0' : v < 1000000 ? `Rp ${(v / 1000).toFixed(0)}rb` : `Rp ${(v / 1000000).toFixed(1)} Jt`),
-            },
+            ticks: { maxTicksLimit: 5, font: { size: 10 }, callback: (v) => rpPendek(v) },
+            grid: { color: '#f0f0f0' },
           },
         },
       },
     })
+    return () => {
+      chartRef.current?.destroy()
+      chartRef.current = null
+    }
+  }, [daftar, adaTransaksi])
 
-    return () => chartRef.current?.destroy()
-  }, [data, jenis, dari, sampai])
+  // Batang terpilih tetap terang, yang lain dipudarkan.
+  useEffect(() => {
+    const c = chartRef.current
+    if (!c) return
+    const ada = pilih != null && pilih < daftar.length
+    c.data.datasets[0].backgroundColor = daftar.map((_, i) => (!ada || i === pilih ? WARNA_BARANG : WARNA_PUDAR_BARANG))
+    c.data.datasets[1].backgroundColor = daftar.map((_, i) => (!ada || i === pilih ? WARNA_JASA : WARNA_PUDAR_JASA))
+    c.update('none')
+  }, [pilih, daftar])
 
+  // Ringkasan satu baris di atas grafik
+  let ringkas = null
+  if (adaTransaksi) {
+    const terbaik = daftar.reduce((a, t) => (jenis === 'jam' ? t.transaksi > a.transaksi : t.bayar > a.bayar) ? t : a, daftar[0])
+    if (jenis === 'harian') {
+      const [y, m] = bulan.split('-').map(Number)
+      const sekarang = bulanIniISO()
+      const hariBerjalan = bulan === sekarang ? new Date().getDate() : bulan < sekarang ? new Date(y, m, 0).getDate() : 0
+      const total = daftar.reduce((s, t) => s + t.bayar, 0)
+      ringkas = hariBerjalan > 0 && total > 0
+        ? <>Rata-rata/hari <b>{formatRupiah(Math.round(total / hariBerjalan))}</b> · Hari terbaik: <b>{terbaik.pendek} {BULAN_PENDEK[m - 1]}</b> ({rpPendek(terbaik.bayar)})</>
+        : null
+    } else if (jenis === 'jam') {
+      ringkas = <>Paling ramai: <b>{terbaik.panjang.replace('Jam ', '')}</b> ({terbaik.transaksi} transaksi sebulan)</>
+    } else {
+      const adaIsi = daftar.filter((t) => t.transaksi > 0)
+      ringkas = adaIsi.length
+        ? <>Rata-rata/bulan <b>{formatRupiah(Math.round(adaIsi.reduce((s, t) => s + t.bayar, 0) / adaIsi.length))}</b> · Bulan terbaik: <b>{terbaik.panjang}</b></>
+        : null
+    }
+  }
+
+  const t = pilih != null ? daftar[pilih] : null
   return (
-    <div style={{ position: 'relative', height: 260 }}>
-      <canvas ref={canvasRef} />
+    <div>
+      {ringkas && <p style={{ fontSize: 12, color: '#444', margin: '0 0 6px' }}>{ringkas}</p>}
+      {adaTransaksi && (
+        <div style={{ display: 'flex', gap: 12, fontSize: 11, color: '#555', marginBottom: 4 }}>
+          <span><span style={{ display: 'inline-block', width: 10, height: 10, background: WARNA_BARANG, borderRadius: 2, marginRight: 4 }} />Barang</span>
+          <span><span style={{ display: 'inline-block', width: 10, height: 10, background: WARNA_JASA, borderRadius: 2, marginRight: 4 }} />Jasa</span>
+          <span style={{ marginLeft: 'auto', color: '#999' }}>👆 ketuk / geser buat rincian</span>
+        </div>
+      )}
+      {adaTransaksi ? (
+        <div style={{ position: 'relative', height: 220 }}>
+          {/* pan-y: geser atas-bawah tetap scroll halaman, geser kiri-kanan dipakai grafik */}
+          <canvas ref={canvasRef} style={{ touchAction: 'pan-y' }} />
+        </div>
+      ) : (
+        <p style={{ padding: 30, textAlign: 'center', color: '#888', background: '#fafafa', borderRadius: 8, margin: 0 }}>📭 Belum ada transaksi {jenis === 'tahunan' ? 'di 12 bulan ini' : 'di bulan ini'}</p>
+      )}
+      {t && adaTransaksi && (
+        <div style={{ marginTop: 8, padding: '8px 10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <strong>📅 {t.panjang}</strong>
+            <span style={{ color: '#666' }}>{t.transaksi} transaksi</span>
+          </div>
+          {t.transaksi > 0 ? (
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+              <span style={{ color: '#15803d' }}>Barang <b>{formatRupiah(t.barang)}</b></span>
+              <span style={{ color: '#1d4ed8' }}>Jasa <b>{formatRupiah(t.jasa)}</b></span>
+              {t.diskon > 0 && <span style={{ color: '#b91c1c' }}>Diskon poin −{formatRupiah(t.diskon)}</span>}
+              <span>Total <b>{formatRupiah(t.bayar)}</b></span>
+            </div>
+          ) : (
+            <div style={{ color: '#999', marginTop: 4 }}>Tidak ada transaksi</div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

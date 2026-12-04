@@ -399,7 +399,10 @@ export default function TransaksiPage() {
         return nama.includes(kata) || plat.includes(kata) || (kataAngka.length >= 3 && hp.includes(kataAngka)) || uraian.includes(kata)
       })
     }
-    if (filterDari || filterSampai) {
+    // Lagi mencari (nama/plat/HP) → cari di SEMUA periode: biasanya yang dicari "pelanggan ini kapan
+    // terakhir datang", dan kalau ikut dibatasi bulan ini, pelanggan bulan lalu kelihatan seperti nggak ada.
+    // Filter tanggal yang dipilih tetap diingat, berlaku lagi begitu kata kunci dihapus.
+    if (!kata && (filterDari || filterSampai)) {
       // 'YYYY-MM-DD' tanpa jam dibaca JS sebagai UTC (jam 07:00/08:00 waktu Indonesia), jadi
       // transaksi di hari "Dari" sendiri ikut tersaring — tambah T00:00 biar dibaca waktu lokal.
       const tglDari = filterDari ? new Date(filterDari + 'T00:00:00') : new Date('2000-01-01T00:00:00')
@@ -752,11 +755,42 @@ export default function TransaksiPage() {
       <div className="card">
         <h2>📝 Riwayat Penjualan</h2>
         <div style={{ marginBottom: 12, padding: 10, background: '#f0f7ff', borderRadius: 6 }}>
-          <input placeholder="🔍 Ketik Nama / Plat / Nomor HP..." value={cari} onChange={(e) => setCari(e.target.value)} />
-          <FilterPeriode dari={filterDari} sampai={filterSampai} onChange={(d, s) => { setFilterDari(d); setFilterSampai(s) }} />
-          <p style={{ fontSize: 12, color: '#888', marginTop: 6, marginBottom: 0 }}>
-            ⓘ Bawaannya menampilkan transaksi bulan ini. Pilih tombol periode atau ubah tanggal untuk lihat periode lain.
-          </p>
+          <div style={{ position: 'relative' }}>
+            <input
+              placeholder="🔍 Ketik Nama / Plat / Nomor HP..."
+              value={cari}
+              onChange={(e) => setCari(e.target.value)}
+              style={{ paddingRight: 36 }}
+              autoComplete="off"
+            />
+            {cari && (
+              <button
+                type="button"
+                aria-label="Hapus pencarian"
+                onClick={() => setCari('')}
+                style={{
+                  position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
+                  width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
+                  background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+          {/* Selama mencari, filter tanggal nggak dipakai (cari di semua periode) → diredupkan */}
+          <div style={cari.trim() ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!cari.trim()}>
+            <FilterPeriode dari={filterDari} sampai={filterSampai} onChange={(d, s) => { setFilterDari(d); setFilterSampai(s) }} />
+          </div>
+          {cari.trim() ? (
+            <p style={{ fontSize: 12, color: '#1d4ed8', marginTop: 6, marginBottom: 0, fontWeight: 600 }}>
+              🔍 Mencari di semua periode — hapus kata kunci untuk kembali ke filter tanggal.
+            </p>
+          ) : (
+            <p style={{ fontSize: 12, color: '#888', marginTop: 6, marginBottom: 0 }}>
+              ⓘ Bawaannya menampilkan transaksi bulan ini. Pilih tombol periode atau ubah tanggal untuk lihat periode lain. Kalau mengetik di kolom cari, yang dicari semua periode.
+            </p>
+          )}
         </div>
 
         <div className="table-wrap table-scroll">
@@ -781,7 +815,7 @@ export default function TransaksiPage() {
                 <tr><td colSpan={11} className="tengah" style={{ padding: 12, color: '#888' }}>Memuat...</td></tr>
               )}
               {!isLoading && dataTampil.length === 0 && (
-                <tr><td colSpan={11} className="tengah" style={{ padding: 12, color: '#888' }}>📭 Belum ada transaksi</td></tr>
+                <tr><td colSpan={11} className="tengah" style={{ padding: 12, color: '#888' }}>{cari.trim() ? '🔍 Tidak ada transaksi yang cocok (semua periode)' : '📭 Belum ada transaksi'}</td></tr>
               )}
               {dataTampil.map((r, i) => {
                 const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'

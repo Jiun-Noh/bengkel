@@ -7,6 +7,25 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-04',
+    tanggal: '4 Desember 2026',
+    item: [
+      { teks: '🔃 Urutan daftar Pengeluaran (Laporan) & Riwayat Pembelian sekarang sama: tanggal terbaru dulu, dan di tanggal yang sama yang terakhir dicatat ada di paling atas.', untuk: 'pemilik' },
+    ],
+  },
+  {
+    versi: '2026-12-01',
+    tanggal: '1 Desember 2026',
+    item: [
+      { teks: '📅 Laporan sekarang satu bulan untuk semua (grafik, kartu, pengeluaran, gaji, laba bersih). Ganti bulan pakai ◀ ▶ di atas — bar-nya tetap nempel waktu di-scroll, jadi nggak perlu balik ke atas.', untuk: 'pemilik' },
+      { teks: '📊 Kartu atas: Total Omset, Laba Kotor, Laba Bersih & jumlah Transaksi, dengan ▲▼ % dibanding bulan lalu (bulan berjalan dibanding tanggal yang sama bulan lalu).', untuk: 'pemilik' },
+      { teks: '📈 Grafik lebih enak di HP: tab Harian / Jam Ramai / 12 Bulan. Ketuk atau geser jari di atas grafik buat lihat rincian tiap hari. Backup Excel dilipat di bawah grafik (📥 Backup Excel ▾).', untuk: 'pemilik' },
+      { teks: '🛒 Riwayat Pembelian: ganti bulan pakai ◀ ▶, plus kolom 🔍 cari barang / supplier di semua bulan (mis. "kapan terakhir beli Motul?").', untuk: 'pemilik' },
+      { teks: '🔍 Riwayat Penjualan: kalau mengetik nama / plat / nomor HP, yang dicari semua periode (bukan cuma bulan ini). Hapus kata kunci → kembali ke filter tanggal.' },
+      { teks: '📱 Kolom tanggal & jam di iPhone sekarang sama tinggi dengan kolom lain dan nggak menimpa kolom sebelahnya.' },
+    ],
+  },
+  {
     versi: '2026-11-27',
     tanggal: '27 November 2026',
     item: [
