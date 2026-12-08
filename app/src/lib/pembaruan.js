@@ -7,6 +7,18 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-08',
+    tanggal: '8 Desember 2026',
+    item: [
+      { teks: '🚨 Beranda: daftar "Perlu Restock Segera" — barang laku yang diperkirakan habis ≤ 7 hari lagi, urut dari yang paling cepat habis, lengkap dengan saran beli (cukup ±14 hari).' },
+      { teks: '👥 Beranda: kehadiran hari ini (siapa yang sudah absen / belum) dan jumlah kerjaan tiap mekanik hari ini.' },
+      { teks: '🔥 "Paling Laku" sekarang dihitung dari 30 hari terakhir (bukan sejak awal), jadi yang tampil memang yang lagi laku.' },
+      { teks: '💰 Beranda: Omset Hari Ini dibanding hari yang sama minggu lalu (sampai jam yang sama), ⏳ Belum Dibayar (ketuk → daftar + tombol 💬 WA), dan pesanan stok yang belum datang.', untuk: 'pemilik' },
+      { teks: '🔧 Beranda: kartu "Kerjaanku Hari Ini" — jumlah kerjaan kamu sendiri hari ini.', untuk: 'karyawan' },
+      { teks: '👆 Kartu di Beranda bisa diketuk buat langsung ke halamannya. Ketuk tulisan "📦 BENGKEL MANAGER" di kiri atas buat balik ke Beranda dari mana saja.' },
+    ],
+  },
+  {
     versi: '2026-12-04',
     tanggal: '4 Desember 2026',
     item: [

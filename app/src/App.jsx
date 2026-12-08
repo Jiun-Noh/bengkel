@@ -78,7 +78,14 @@ export default function App() {
   return (
     <div>
       <div ref={ukurHeader} style={{ position: 'sticky', top: 0, zIndex: 10 }}>
-        <AppHeader onBukaPembaruan={() => setPopupPembaruan(semuaPembaruan(peran))} />
+        <AppHeader
+          onBukaPembaruan={() => setPopupPembaruan(semuaPembaruan(peran))}
+          onKeBeranda={() => {
+            setKatalogAwal('barang')
+            setTab('home')
+            window.scrollTo(0, 0)
+          }}
+        />
         {versiBaru && (
           <button className="banner-versi-baru" onClick={() => window.location.reload()}>
             🔄 Versi baru tersedia — ketuk untuk muat ulang
@@ -87,7 +94,15 @@ export default function App() {
       </div>
 
       <main className="app-main">
-        {tab === 'home' && <Dashboard onNavigate={setTab} />}
+        {tab === 'home' && (
+          <Dashboard
+            onNavigate={(t, sub) => {
+              setKatalogAwal(sub || 'barang') // mis. ('stok', 'pembelian') → Katalog → 🛒 Pembelian
+              setTab(t)
+              window.scrollTo(0, 0)
+            }}
+          />
+        )}
         {tab === 'staff' && <StaffPage />}
         {tab === 'absensi' && <AbsensiPage />}
         {tab === 'stok' && <StokPage awal={katalogAwal} />}
@@ -117,7 +132,7 @@ export default function App() {
   )
 }
 
-function AppHeader({ onBukaPembaruan }) {
+function AppHeader({ onBukaPembaruan, onKeBeranda }) {
   const { profil, logout } = useAuth()
   const { notify, confirm } = useUI()
 
@@ -130,7 +145,15 @@ function AppHeader({ onBukaPembaruan }) {
 
   return (
     <header className="app-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-      <span>📦 BENGKEL MANAGER</span>
+      {/* Ketuk nama aplikasi → balik ke 🏠 Beranda (Dashboard) */}
+      <button
+        type="button"
+        onClick={onKeBeranda}
+        title="Ke Beranda"
+        style={{ background: 'none', border: 'none', padding: 0, margin: 0, minHeight: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap' }}
+      >
+        📦 BENGKEL MANAGER
+      </button>
       <div className="row" style={{ flexWrap: 'nowrap', gap: 8, alignItems: 'center' }}>
         <span
           style={{ fontSize: 13, color: 'white', opacity: 0.9, minWidth: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
