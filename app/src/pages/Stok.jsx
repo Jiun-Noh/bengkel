@@ -6,8 +6,10 @@ import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalKode, kapitalNama, waktuSekarang } from '../lib/format'
 import Modal from '../components/common/Modal'
 import Fab from '../components/common/Fab'
+import BarTab from '../components/common/BarTab'
+import { GRID_KARTU, KARTU, TOMBOL_KARTU } from '../components/common/gayaKartu'
 import AksiPemilik from '../components/common/AksiPemilik'
-import PembelianSection, { buatDraftPembelian, tambahKeDraft } from './Pembelian'
+import PembelianSection, { buatDraftPembelian, hargaTerakhirPerKode, tambahKeDraft } from './Pembelian'
 import { usePembelianQuery } from '../hooks/usePembelian'
 
 const STOK_MINIM = 3
@@ -17,10 +19,17 @@ const FORM_JASA_KOSONG = { nama: '', harga: '' }
 export default function StokPage({ awal = 'barang' }) {
   const { profil } = useAuth()
   const pemilik = profil?.peran === 'pemilik'
-  const [kategori, setKategori] = useState(awal) // 'barang' | 'jasa' | 'pembelian'
+  // awal bisa 'pembelian-riwayat' → langsung ke 🛒 Pembelian › 📋 Riwayat (mis. dari banner pesanan di Beranda)
+  const [kategori, setKategori] = useState(awal === 'pembelian-riwayat' ? 'pembelian' : awal) // 'barang' | 'jasa' | 'pembelian'
+  const [tabPembelian, setTabPembelian] = useState(awal === 'pembelian-riwayat' ? 'riwayat' : 'catat') // 'catat' | 'riwayat'
   // Draf nota Pembelian disimpan di sini (bukan di dalam tab Pembelian), supaya isinya nggak
   // hilang waktu pindah ke tab Barang buat menambah barang lain lewat tombol 🔄.
   const [draftPembelian, setDraftPembelian] = useState(buatDraftPembelian)
+
+  // Pesanan belum datang (buat tanda ⏳ di tab Riwayat). Tabel pembelian cuma bisa dibaca pemilik.
+  const { data: pembelianSemua = [] } = usePembelianQuery(pemilik)
+  const jumlahPesanan = useMemo(() => pembelianSemua.filter((p) => p.statusBarang === 'Dipesan').length, [pembelianSemua])
+  const hargaTerakhir = useMemo(() => hargaTerakhirPerKode(pembelianSemua), [pembelianSemua])
 
   const tab = [
     ['barang', '📦 Barang'],
@@ -30,29 +39,43 @@ export default function StokPage({ awal = 'barang' }) {
 
   return (
     <div>
-      <div className="row" style={{ marginBottom: 12 }}>
-        {tab.map(([nilai, label]) => (
-          <button
-            key={nilai}
-            className="btn btn-sm"
-            style={{ background: kategori === nilai ? '#2563eb' : '#ddd', color: kategori === nilai ? 'white' : '#333' }}
-            onClick={() => setKategori(nilai)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <BarTab
+        daftar={tab.map(([kunci, label]) => ({ kunci, label }))}
+        aktif={kategori}
+        onPilih={(k) => {
+          setKategori(k)
+          window.scrollTo(0, 0)
+        }}
+        // 🛒 Pembelian punya tab sendiri (Catat / Riwayat) → baris kedua di bar yang sama.
+        // Tanda: jumlah barang di draf (waktu lagi lihat Riwayat) & pesanan yang belum datang.
+        sub={
+          kategori === 'pembelian' && pemilik
+            ? {
+                aktif: tabPembelian,
+                onPilih: (t) => {
+                  setTabPembelian(t)
+                  window.scrollTo(0, 0)
+                },
+                daftar: [
+                  { kunci: 'catat', label: '🛒 Catat', tanda: tabPembelian !== 'catat' && draftPembelian.items.length > 0 ? draftPembelian.items.length : null },
+                  { kunci: 'riwayat', label: '📋 Riwayat', tanda: jumlahPesanan > 0 ? `⏳${jumlahPesanan}` : null },
+                ],
+              }
+            : null
+        }
+      />
       {kategori === 'barang' && (
         <BarangSection
           onRestock={(b, jumlah) => {
-            setDraftPembelian((d) => tambahKeDraft(d, b, jumlah))
+            setDraftPembelian((d) => tambahKeDraft(d, b, jumlah, hargaTerakhir[b.kode]))
             setKategori('pembelian')
+            setTabPembelian('catat')
             window.scrollTo(0, 0)
           }}
         />
       )}
       {kategori === 'jasa' && <JasaSection />}
-      {kategori === 'pembelian' && pemilik && <PembelianSection draft={draftPembelian} setDraft={setDraftPembelian} />}
+      {kategori === 'pembelian' && pemilik && <PembelianSection draft={draftPembelian} setDraft={setDraftPembelian} tab={tabPembelian} />}
     </div>
   )
 }
@@ -364,110 +387,65 @@ function BarangSection({ onRestock }) {
   return (
     <div>
       <div className="card">
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0 }}>📋 Daftar Stok Barang</h2>
-          <AksiPemilik>
-            <button className="btn btn-blue btn-sm" onClick={backupExcel}>
-              📥 Backup Excel
-            </button>
-          </AksiPemilik>
-        </div>
-        <input placeholder="🔍 Cari Kode / Nama Barang / Motor..." value={cari} onChange={(e) => setCari(e.target.value)} style={{ marginTop: 10 }} />
-        <div className="row" style={{ gap: 6, marginTop: 8 }}>
+        <input placeholder="🔍 Cari Kode / Nama Barang / Motor..." value={cari} onChange={(e) => setCari(e.target.value)} />
+        {/* Filter stok: satu baris, nggak pernah turun ke baris kedua (bisa digeser kalau layarnya sempit) */}
+        <div style={{ display: 'flex', gap: 6, marginTop: 8, overflowX: 'auto', scrollbarWidth: 'none' }}>
           {[
-            ['semua', `Semua (${barang.length})`, '#2563eb'],
-            ['menipis', `⚠️ Menipis ≤${STOK_MINIM} (${jumlahMenipis})`, '#ea580c'],
-            ['habis', `❌ Habis (${jumlahHabis})`, '#dc2626'],
-          ].map(([nilai, label, warna]) => (
+            ['semua', `Semua ${barang.length}`, '#2563eb', 'Semua barang'],
+            ['menipis', `⚠️ Menipis ${jumlahMenipis}`, '#ea580c', `Stok ≤ ${STOK_MINIM}`],
+            ['habis', `❌ Habis ${jumlahHabis}`, '#dc2626', 'Stok habis'],
+          ].map(([nilai, label, warna, judul]) => (
             <button
               key={nilai}
               type="button"
               className="btn btn-sm"
-              style={{ background: filterStok === nilai ? warna : '#ddd', color: filterStok === nilai ? 'white' : '#333' }}
+              title={judul}
+              style={{
+                flexShrink: 0, whiteSpace: 'nowrap', padding: '4px 12px', minHeight: 32,
+                background: filterStok === nilai ? warna : '#eef2f7', color: filterStok === nilai ? 'white' : '#333',
+              }}
               onClick={() => setFilterStok(nilai)}
             >
               {label}
             </button>
           ))}
         </div>
-        <div className="table-wrap table-scroll" style={{ marginTop: 8 }}>
-          <table>
-            <thead>
-              <tr>
-                <th className="tengah">Aksi</th>
-                <th className="tengah">No</th>
-                <th>Kode</th>
-                <th>Nama Barang</th>
-                <th>Motor</th>
-                <th className="tengah">Satuan</th>
-                <th className="angka">Harga Pokok</th>
-                <th className="angka">Harga Jual</th>
-                <th className="angka">Stok</th>
-                <th className="angka">Terjual</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={10} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    Memuat...
-                  </td>
-                </tr>
-              )}
-              {!isLoading && hasil.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    {barang.length === 0
-                      ? '📭 Belum ada barang'
-                      : filterStok !== 'semua' && !cari.trim()
-                        ? '✅ Tidak ada barang dengan stok ' + (filterStok === 'habis' ? 'habis' : 'menipis')
-                        : '🔍 Tidak ada yang cocok'}
-                  </td>
-                </tr>
-              )}
-              {hasil.map((b, i) => {
-                const rendah = (b.stok || 0) <= STOK_MINIM
-                return (
-                  <tr key={b.kode} className={rendah ? 'baris-merah' : ''}>
-                    <td className="tengah">
-                      <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                        <AksiPemilik>
-                          <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                            <button className="btn btn-sm" onClick={() => onRestock(b)} title="Beli / tambah stok (🛒 Pembelian)">
-                              🔄
-                            </button>
-                            <button className="btn btn-blue btn-sm" onClick={() => setRiwayatKode(b.kode)}>
-                              📋
-                            </button>
-                            <button className="btn btn-orange btn-sm" onClick={() => mulaiEdit(b)}>
-                              ✏️
-                            </button>
-                            <button className="btn btn-red btn-sm" onClick={() => hapus(b.kode)}>
-                              🗑️
-                            </button>
-                          </div>
-                        </AksiPemilik>
-                      </div>
-                    </td>
-                    <td className="tengah">{i + 1}</td>
-                    <SelPotong teks={b.kode} lebar="100px" />
-                    <td className="sel-bungkus">{b.nama}</td>
-                    <SelPotong teks={b.jenisMotor || '-'} />
-                    <td className="tengah">{b.satuan || 'PCS'}</td>
-                    <td className="angka">{formatRupiah(b.hargaPokok)}</td>
-                    <td className="angka">{formatRupiah(b.hargaJual)}</td>
-                    <td className={`angka ${rendah ? 'merah' : ''}`}>{b.stok || 0}
-                      {dipesanPerKode[b.kode] > 0 && (
-                        <small style={{ display: 'block', color: '#6d28d9', fontWeight: 400 }} title="Sudah dipesan, belum datang">⏳ +{dipesanPerKode[b.kode]}</small>
-                      )}
-                    </td>
-                    <td className="angka">{b.terjual || 0}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div style={{ ...GRID_KARTU, marginTop: 10 }}>
+          {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
+          {!isLoading && hasil.length === 0 && (
+            <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
+              {barang.length === 0
+                ? '📭 Belum ada barang'
+                : filterStok !== 'semua' && !cari.trim()
+                  ? '✅ Tidak ada barang dengan stok ' + (filterStok === 'habis' ? 'habis' : 'menipis')
+                  : '🔍 Tidak ada yang cocok'}
+            </p>
+          )}
+          {hasil.map((b) => (
+            <KartuBarang
+              key={b.kode}
+              b={b}
+              dipesan={dipesanPerKode[b.kode] || 0}
+              pemilik={pemilik}
+              onRestock={() => onRestock(b)}
+              onRiwayat={() => setRiwayatKode(b.kode)}
+              onUbah={() => mulaiEdit(b)}
+              onHapus={() => hapus(b.kode)}
+            />
+          ))}
         </div>
+        {/* Jarang dipakai → di paling bawah, kecil. Tetap kelihatan biar nggak lupa ada fitur backup. */}
+        <AksiPemilik>
+          <div style={{ textAlign: 'center', marginTop: 14 }}>
+            <button
+              type="button"
+              onClick={backupExcel}
+              style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 13, textDecoration: 'underline', cursor: 'pointer', padding: 8, minHeight: 0 }}
+            >
+              📥 Backup Excel (semua barang)
+            </button>
+          </div>
+        </AksiPemilik>
       </div>
 
       {barangRiwayat && (
@@ -517,19 +495,45 @@ function BarangSection({ onRestock }) {
   )
 }
 
-// Sel yang dipotong dengan "…" kalau kepanjangan (Kode, daftar Motor "BEAT, SCOOPY, …") —
-// tap selnya buat lihat lengkap (di HP nggak ada hover/tooltip).
-function SelPotong({ teks, lebar }) {
-  const [buka, setBuka] = useState(false)
+function badgeStok(stok, satuan) {
+  if (stok <= 0) return { teks: '❌ Habis', bg: '#fee2e2', fg: '#b91c1c' }
+  if (stok <= STOK_MINIM) return { teks: `⚠️ Sisa ${stok} ${satuan}`, bg: '#ffedd5', fg: '#c2410c' }
+  return { teks: `Stok ${stok} ${satuan}`, bg: '#dcfce7', fg: '#15803d' }
+}
+
+function KartuBarang({ b, dipesan, pemilik, onRestock, onRiwayat, onUbah, onHapus }) {
+  const stok = b.stok || 0
+  const satuan = b.satuan || 'PCS'
+  const w = badgeStok(stok, satuan)
   return (
-    <td
-      className={buka ? 'sel-bungkus' : 'sel-potong'}
-      style={lebar ? { '--lebar-potong': lebar } : undefined}
-      title={teks}
-      onClick={() => setBuka((v) => !v)}
-    >
-      {teks}
-    </td>
+    <div style={{ ...KARTU, background: stok <= STOK_MINIM ? '#fffafa' : 'white', borderColor: stok <= 0 ? '#fecaca' : '#e5e7eb' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{b.nama}</b>
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <span className="badge" style={{ background: w.bg, color: w.fg, fontWeight: 700, whiteSpace: 'nowrap' }}>{w.teks}</span>
+          {dipesan > 0 && (
+            <small style={{ display: 'block', color: '#6d28d9', marginTop: 2 }} title="Sudah dipesan, belum datang">⏳ +{dipesan} dipesan</small>
+          )}
+        </div>
+      </div>
+      <div style={{ fontSize: 12, color: '#888', marginTop: 2, overflowWrap: 'anywhere' }}>
+        {b.kode}
+        {b.jenisMotor && b.jenisMotor !== '-' && <> · 🏍️ {b.jenisMotor}</>}
+      </div>
+      <div style={{ fontSize: 13, color: '#374151', marginTop: 4, display: 'flex', flexWrap: 'wrap', columnGap: 10 }}>
+        <span>Jual <b>{formatRupiah(b.hargaJual)}</b></span>
+        <span style={{ color: '#888' }}>Pokok {formatRupiah(b.hargaPokok)}</span>
+        <span style={{ color: '#888' }}>Terjual {b.terjual || 0}</span>
+      </div>
+      {pemilik && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+          <button className="btn btn-sm" style={TOMBOL_KARTU} onClick={onRestock} title="Beli / tambah stok (🛒 Pembelian)">🔄</button>
+          <button className="btn btn-blue btn-sm" style={TOMBOL_KARTU} onClick={onRiwayat} title="Riwayat restock">📋</button>
+          <button className="btn btn-orange btn-sm" style={TOMBOL_KARTU} onClick={onUbah} title="Ubah">✏️</button>
+          <button className="btn btn-red btn-sm" style={TOMBOL_KARTU} onClick={onHapus} title="Hapus">🗑️</button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -656,54 +660,24 @@ function JasaSection() {
   return (
     <div>
       <div className="card">
-        <h2>📋 Daftar Jasa</h2>
-        <input placeholder="🔍 Cari Nama Jasa..." value={cari} onChange={(e) => setCari(e.target.value)} style={{ marginTop: 10 }} />
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th className="tengah">Aksi</th>
-                <th className="tengah">No</th>
-                <th>Nama Jasa</th>
-                <th className="angka">Harga</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={4} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    Memuat...
-                  </td>
-                </tr>
+        <input placeholder="🔍 Cari Nama Jasa..." value={cari} onChange={(e) => setCari(e.target.value)} />
+        <div style={{ ...GRID_KARTU, marginTop: 10 }}>
+          {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
+          {!isLoading && hasil.length === 0 && (
+            <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>{jasaList.length === 0 ? '📭 Belum ada jasa' : '🔍 Tidak ada yang cocok'}</p>
+          )}
+          {hasil.map((j) => (
+            <div key={j.id} style={{ ...KARTU, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>🔧 {j.nama}</span>
+              <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(j.harga || 0)}</b>
+              {unlocked && (
+                <>
+                  <button className="btn btn-orange btn-sm" style={TOMBOL_KARTU} onClick={() => mulaiEdit(j)} title="Ubah">✏️</button>
+                  <button className="btn btn-red btn-sm" style={TOMBOL_KARTU} onClick={() => hapus(j)} title="Hapus">🗑️</button>
+                </>
               )}
-              {!isLoading && hasil.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    📭 Belum ada jasa
-                  </td>
-                </tr>
-              )}
-              {hasil.map((j, i) => (
-                <tr key={j.id}>
-                  <td className="tengah">
-                    <AksiPemilik>
-                      <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                        <button className="btn btn-orange btn-sm" onClick={() => mulaiEdit(j)}>
-                          ✏️
-                        </button>
-                        <button className="btn btn-red btn-sm" onClick={() => hapus(j)}>
-                          🗑️
-                        </button>
-                      </div>
-                    </AksiPemilik>
-                  </td>
-                  <td className="tengah">{i + 1}</td>
-                  <td>🔧 {j.nama}</td>
-                  <td className="angka">{formatRupiah(j.harga || 0)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            </div>
+          ))}
         </div>
       </div>
 

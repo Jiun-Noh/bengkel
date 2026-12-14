@@ -7,6 +7,22 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-15',
+    tanggal: '15 Desember 2026',
+    item: [
+      { teks: '🛒 Transaksi dipecah jadi 2 tab di atas: Input Baru · Riwayat. Kalau ada transaksi yang belum selesai, tab Input Baru dikasih tanda angka.' },
+      { teks: '💳 Bayar lebih cepat: tombol ✅ Lunas di sebelah kolom Uang Dibayarkan — sekali ketuk langsung bayar penuh (ikut berubah kalau total berubah), ketuk lagi buat batal. Kalau uangnya kurang, ada pertanyaan dulu sebelum disimpan sebagai Belum Lunas.' },
+      { teks: '🧾 Form transaksi lebih pendek: Plat & Motor sebaris, cara bayar jadi tombol, jasa & mekanik jadi daftar ringkas, kolom poin cuma muncul kalau pelanggannya punya poin. Total bayar selalu kelihatan di bar bawah (💳 Bayar ↓ langsung ke pembayaran).' },
+      { teks: '💰 Lunasi utang pelanggan langsung: tombol 💰 Lunasi di kartu Riwayat dan di daftar ⏳ Belum Dibayar (Beranda & Laporan). Di Ubah Transaksi, pelunasan ada di paling atas.' },
+      { teks: '📅 Filter Riwayat lebih ringkas: Hari Ini / Kemarin / 7 Hari / Bulan Ini … dalam satu baris, ringkasan total satu baris (Rincian per cara bayar bisa dibuka).' },
+      { teks: '📦 Katalog: tab Barang / Jasa nempel di atas, daftar barang & jasa jadi kartu (stok habis / menipis langsung kelihatan), filter stok satu baris.' },
+      { teks: '👥 Staff & Absensi jadi kartu. Absensi bisa pilih bulan, ada ringkasan per staff, dan daftar harian per tanggal.' },
+      { teks: '🛒 Pembelian: tab Catat / Riwayat nempel di atas. Cari barang ada di paling atas, barang yang dipilih langsung muncul di atas dan kursor ke kolom Jumlah. Harga beli otomatis diisi harga beli TERAKHIR (ada info tanggal & supplier, ▲ naik / ▼ turun).', untuk: 'pemilik' },
+      { teks: '📥 Tombol Backup Excel dipindah ke paling bawah daftar Barang.', untuk: 'pemilik' },
+      { teks: '📱 Waktu popup terbuka, yang ter-scroll sekarang popup-nya, bukan halaman di belakangnya.' },
+    ],
+  },
+  {
     versi: '2026-12-14',
     tanggal: '14 Desember 2026',
     item: [

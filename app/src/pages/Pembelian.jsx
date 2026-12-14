@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useBarangQuery } from '../hooks/useBarang'
 import { usePembelianQuery, usePembelianMutations } from '../hooks/usePembelian'
 import { useHutangSupplierQuery } from '../hooks/useHutangSupplier'
@@ -18,11 +19,35 @@ export function buatDraftPembelian() {
   return { tanggal: hariIniLokal(), namaSupplier: '', statusBayar: 'Lunas', sudahDatang: true, items: [] }
 }
 
+// Harga beli TERAKHIR per barang (dari nota pembelian/pesanan terbaru): kode → { harga, tanggal, namaSupplier }.
+// Harga Rp 0 (barang bonus) dilewati, biar yang dipakai harga beli sungguhan sebelumnya.
+export function hargaTerakhirPerKode(pembelian) {
+  const hasil = {}
+  ;[...pembelian].sort(urutTerbaru).forEach((p) => {
+    p.items.forEach((it) => {
+      if (!it.kode || hasil[it.kode] || !(it.harga > 0)) return
+      hasil[it.kode] = { harga: it.harga, tanggal: p.tanggal, namaSupplier: p.namaSupplier }
+    })
+  })
+  return hasil
+}
+
 // Tambah barang ke draf; kalau sudah ada di draf, cukup biarkan (jumlahnya diisi di tab Pembelian).
 // jumlah opsional — dipakai waktu barang baru didaftarkan (jumlah yang dibeli sudah diketik di form).
-export function tambahKeDraft(draft, b, jumlah = '') {
+// Harga diisi harga beli terakhir (harga supplier biasanya tetap); belum pernah dibeli → harga pokok.
+export function tambahKeDraft(draft, b, jumlah = '', terakhir = null) {
   if (draft.items.some((it) => it.kode === b.kode)) return draft
-  return { ...draft, items: [...draft.items, { kode: b.kode, jumlah: jumlah ? String(jumlah) : '', harga: b.hargaPokok ? String(b.hargaPokok) : '' }] }
+  const harga = terakhir?.harga || b.hargaPokok
+  // Barang yang baru ditambah ditaruh PALING ATAS (tepat di bawah kolom cari) → nggak perlu gulir ke bawah.
+  return { ...draft, items: [{ kode: b.kode, jumlah: jumlah ? String(jumlah) : '', harga: harga ? String(harga) : '' }, ...draft.items] }
+}
+
+const BULAN_PENDEK = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+// '2026-12-12' → '12 Des' (tahun ditulis kalau bukan tahun ini)
+function tanggalPendek(iso) {
+  const [y, m, d] = (iso || '').split('-')
+  if (!d) return iso || ''
+  return `${parseInt(d, 10)} ${BULAN_PENDEK[parseInt(m, 10) - 1]}${y !== hariIniLokal().substring(0, 4) ? ' ' + y : ''}`
 }
 
 // Sama persis dengan hitungan di catat_pembelian: stok ≤ 0 → harga beli; selain itu rata-rata tertimbang.
@@ -38,12 +63,8 @@ function waktuRestock(tanggalISO) {
   return `${d}/${m}/${y} ${p2(s.getHours())}:${p2(s.getMinutes())}`
 }
 
-function labelBulan(iso) {
-  const [y, m] = iso.split('-')
-  return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })
-}
-
-export default function PembelianSection({ draft, setDraft }) {
+// tab ('catat' | 'riwayat') dipilih lewat baris kedua bar tab Katalog (lihat Stok.jsx).
+export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
   const { data: barang = [] } = useBarangQuery(true)
   const { data: pembelian = [], isLoading } = usePembelianQuery(true)
   const { data: hutangSupplier = [] } = useHutangSupplierQuery(true)
@@ -51,12 +72,14 @@ export default function PembelianSection({ draft, setDraft }) {
   const { notify, confirm } = useUI()
 
   const [cari, setCari] = useState('')
+  const refCari = useRef(null)
   const [saving, setSaving] = useState(false)
   const [bulanLihat, setBulanLihat] = useState(hariIniLokal().substring(0, 7))
   const [cariRiwayat, setCariRiwayat] = useState('') // diisi → cari di SEMUA bulan
   const [prosesId, setProsesId] = useState(null) // pembelian yang sedang dibatalkan / diterima
 
   const barangPerKode = useMemo(() => Object.fromEntries(barang.map((b) => [b.kode, b])), [barang])
+  const hargaTerakhir = useMemo(() => hargaTerakhirPerKode(pembelian), [pembelian])
 
   const daftarSupplier = useMemo(() => {
     const nama = new Set()
@@ -133,9 +156,28 @@ export default function PembelianSection({ draft, setDraft }) {
     setDraft((d) => ({ ...d, items: d.items.filter((_, i) => i !== idx) }))
   }
 
+  // Pilih dari hasil cari → barang muncul paling atas & kursor langsung ke kolom Jumlah (keyboard angka).
+  // flushSync: barisnya harus sudah ada sebelum focus(), dan focus() harus masih di dalam ketukan
+  // yang sama — kalau nggak, keyboard HP nggak mau muncul.
   function pilihBarang(b) {
-    setDraft((d) => tambahKeDraft(d, b))
-    setCari('')
+    flushSync(() => {
+      setDraft((d) => tambahKeDraft(d, b, '', hargaTerakhir[b.kode]))
+      setCari('')
+    })
+    document.getElementById('jumlah-beli-' + b.kode)?.focus()
+  }
+
+  // Kolom cari diketuk → geser ke atas (tepat di bawah bar tab yang nempel), biar daftar hasil cari
+  // nggak ketutup keyboard. Ditunda sedikit: browser HP juga menggeser layar waktu keyboard muncul.
+  function naikkanCari() {
+    setTimeout(() => {
+      const el = refCari.current
+      if (!el) return
+      const bar = document.querySelector('[data-bartab]')
+      const batasAtas = bar ? bar.getBoundingClientRect().bottom : 0
+      const geser = el.getBoundingClientRect().top - batasAtas - 30 // 30 ≈ label "Tambah barang"
+      if (Math.abs(geser) > 4) window.scrollBy({ top: geser, behavior: 'smooth' })
+    }, 250)
   }
 
   async function simpan(e) {
@@ -236,84 +278,29 @@ export default function PembelianSection({ draft, setDraft }) {
 
   return (
     <div>
+      {tab === 'catat' && (
       <form className="card" onSubmit={simpan}>
-        <h2 style={{ marginTop: 0 }}>🛒 Catat Pembelian Stok</h2>
-        <p style={{ fontSize: 12, color: '#666', marginTop: -6 }}>
-          ⓘ Belanja barang dagangan dicatat di sini — <b>jangan</b> lagi di Laporan → Pengeluaran. Stok bertambah dan harga pokok dihitung ulang otomatis
-          (rata-rata dari stok lama + barang baru).
-        </p>
-
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <div className="field" style={{ flex: '1 1 140px' }}>
-            <label>Tanggal</label>
-            <input type="date" value={draft.tanggal} onChange={(e) => ubahDraft({ tanggal: e.target.value || hariIniLokal() })} />
-          </div>
-          <div className="field" style={{ flex: '2 1 180px' }}>
-            <label>Supplier {draft.statusBayar === 'Hutang' ? '(wajib)' : '(boleh kosong)'}</label>
-            <input
-              list="daftar-supplier"
-              value={draft.namaSupplier}
-              onChange={(e) => ubahDraft({ namaSupplier: e.target.value })}
-              placeholder="Contoh: CV Sumber Jaya"
-            />
-            <datalist id="daftar-supplier">
-              {daftarSupplier.map((n) => (
-                <option key={n} value={n} />
-              ))}
-            </datalist>
-          </div>
-        </div>
-
-        <div className="field">
-          <label>Pembayaran</label>
-          <div className="row">
-            {[
-              ['Lunas', '✅ Lunas (bayar sekarang)', '#16a34a'],
-              ['Hutang', '🚚 Hutang ke supplier', '#ea580c'],
-            ].map(([nilai, label, warna]) => (
-              <button
-                key={nilai}
-                type="button"
-                className="btn btn-sm"
-                style={{ background: draft.statusBayar === nilai ? warna : '#ddd', color: draft.statusBayar === nilai ? 'white' : '#333' }}
-                onClick={() => ubahDraft({ statusBayar: nilai })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="field">
-          <label>Barangnya sudah datang?</label>
-          <div className="row">
-            {[
-              [true, '📦 Sudah datang', '#2563eb'],
-              [false, '⏳ Belum (pesan dulu)', '#7c3aed'],
-            ].map(([nilai, label, warna]) => (
-              <button
-                key={label}
-                type="button"
-                className="btn btn-sm"
-                style={{ background: sudahDatang === nilai ? warna : '#ddd', color: sudahDatang === nilai ? 'white' : '#333' }}
-                onClick={() => ubahDraft({ sudahDatang: nilai })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {!sudahDatang && (
-            <p style={{ fontSize: 12, color: '#6d28d9', marginTop: 4 }}>
-              ⓘ Dicatat sebagai pesanan: pembayaran/hutang dicatat sekarang, stok BELUM ditambah. Waktu barangnya datang, tekan ✅ Terima barang di daftar bawah.
-            </p>
-          )}
-        </div>
+        <h2 style={{ margin: '0 0 6px' }}>🛒 Catat Pembelian Stok</h2>
+        <details style={{ fontSize: 12, color: '#666', marginBottom: 10 }}>
+          <summary style={{ cursor: 'pointer' }}>ⓘ Belanja barang dagangan dicatat di sini (bukan di Pengeluaran)</summary>
+          <p style={{ margin: '4px 0 0' }}>
+            <b>Jangan</b> lagi dicatat di Laporan → Pengeluaran. Stok bertambah dan harga pokok dihitung ulang otomatis (rata-rata dari stok lama + barang
+            baru).
+          </p>
+        </details>
 
         <div className="field" style={{ position: 'relative' }}>
           <label>Tambah barang</label>
-          <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="🔍 Ketik kode / nama / motor…" />
+          <input
+            ref={refCari}
+            value={cari}
+            onChange={(e) => setCari(e.target.value)}
+            onFocus={naikkanCari}
+            placeholder="🔍 Ketik kode / nama / motor…"
+            autoComplete="off"
+          />
           {hasilCari.length > 0 && (
-            <div style={{ border: '1px solid #ddd', borderRadius: 8, marginTop: 4, background: 'white', maxHeight: 280, overflowY: 'auto' }}>
+            <div style={{ border: '1px solid #ddd', borderRadius: 8, marginTop: 4, background: 'white', maxHeight: 'min(280px, 40vh)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {hasilCari.map((b) => {
                 const sudah = draft.items.some((it) => it.kode === b.kode)
                 return (
@@ -348,8 +335,78 @@ export default function PembelianSection({ draft, setDraft }) {
         )}
 
         {baris.map((r) => (
-          <BarisPembelian key={r.idx} r={r} sudahDatang={sudahDatang} onUbah={(kolom) => ubahItem(r.idx, kolom)} onHapus={() => hapusItem(r.idx)} />
+          <BarisPembelian key={r.kode} r={r} terakhir={hargaTerakhir[r.kode]} sudahDatang={sudahDatang} onUbah={(kolom) => ubahItem(r.idx, kolom)} onHapus={() => hapusItem(r.idx)} />
         ))}
+
+        {baris.length > 0 && (
+          <div style={{ borderTop: '1px solid #e5e7eb', marginTop: 4, paddingTop: 10 }}>
+            <div className="row" style={{ alignItems: 'flex-end' }}>
+              <div className="field" style={{ flex: '1 1 140px' }}>
+                <label>Tanggal</label>
+                <input type="date" value={draft.tanggal} onChange={(e) => ubahDraft({ tanggal: e.target.value || hariIniLokal() })} />
+              </div>
+              <div className="field" style={{ flex: '2 1 180px' }}>
+                <label>Supplier {draft.statusBayar === 'Hutang' ? '(wajib)' : '(boleh kosong)'}</label>
+                <input
+                  list="daftar-supplier"
+                  value={draft.namaSupplier}
+                  onChange={(e) => ubahDraft({ namaSupplier: e.target.value })}
+                  placeholder="Contoh: CV Sumber Jaya"
+                />
+                <datalist id="daftar-supplier">
+                  {daftarSupplier.map((n) => (
+                    <option key={n} value={n} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Pembayaran</label>
+              <div className="row">
+                {[
+                  ['Lunas', '✅ Lunas (bayar sekarang)', '#16a34a'],
+                  ['Hutang', '🚚 Hutang ke supplier', '#ea580c'],
+                ].map(([nilai, label, warna]) => (
+                  <button
+                    key={nilai}
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ background: draft.statusBayar === nilai ? warna : '#ddd', color: draft.statusBayar === nilai ? 'white' : '#333' }}
+                    onClick={() => ubahDraft({ statusBayar: nilai })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Barangnya sudah datang?</label>
+              <div className="row">
+                {[
+                  [true, '📦 Sudah datang', '#2563eb'],
+                  [false, '⏳ Belum (pesan dulu)', '#7c3aed'],
+                ].map(([nilai, label, warna]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ background: sudahDatang === nilai ? warna : '#ddd', color: sudahDatang === nilai ? 'white' : '#333' }}
+                    onClick={() => ubahDraft({ sudahDatang: nilai })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {!sudahDatang && (
+                <p style={{ fontSize: 12, color: '#6d28d9', marginTop: 4 }}>
+                  ⓘ Dicatat sebagai pesanan: pembayaran/hutang dicatat sekarang, stok BELUM ditambah. Waktu barangnya datang, tekan ✅ Terima barang di tab 📋 Riwayat.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         {baris.length > 0 && (
           <>
@@ -363,8 +420,9 @@ export default function PembelianSection({ draft, setDraft }) {
           </>
         )}
       </form>
+      )}
 
-      {pesananMenunggu.length > 0 && (
+      {tab === 'riwayat' && pesananMenunggu.length > 0 && (
         <div className="card" style={{ border: '2px solid #c4b5fd', background: '#faf5ff' }}>
           <h2 style={{ marginTop: 0 }}>⏳ Pesanan Belum Datang ({pesananMenunggu.length})</h2>
           <p style={{ fontSize: 12, color: '#6d28d9', marginTop: -6 }}>
@@ -376,6 +434,7 @@ export default function PembelianSection({ draft, setDraft }) {
         </div>
       )}
 
+      {tab === 'riwayat' && (
       <div className="card">
         <h2 style={{ margin: '0 0 8px' }}>📋 Riwayat Pembelian</h2>
         <div style={{ position: 'relative', marginBottom: 8 }}>
@@ -401,34 +460,40 @@ export default function PembelianSection({ draft, setDraft }) {
             </button>
           )}
         </div>
-        {hasilCariRiwayat ? (
-          <p style={{ fontSize: 13, color: '#555' }}>
-            🔍 <b>{hasilCariRiwayat.length}</b> nota cocok di semua bulan · Total <b>{formatRupiah(hasilCariRiwayat.reduce((s, p) => s + p.total, 0))}</b>
-          </p>
-        ) : (
-          <>
-            <PilihBulan bulan={bulanLihat} onChange={setBulanLihat} />
-            <p style={{ fontSize: 13, color: '#555' }}>
-              {labelBulan(bulanLihat)}: <b>{pembelianBulan.length}</b> nota · Total <b>{formatRupiah(totalBulan)}</b>
+        {/* Selama mencari, pilihan bulan nggak dipakai (cari di semua bulan) → diredupkan */}
+        <div style={hasilCariRiwayat ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!hasilCariRiwayat}>
+          <PilihBulan bulan={bulanLihat} onChange={setBulanLihat} ringkas />
+        </div>
+        <p style={{ fontSize: 13, color: hasilCariRiwayat ? '#1d4ed8' : '#555', margin: '8px 0', fontWeight: 600 }}>
+          {hasilCariRiwayat ? (
+            <>
+              🔍 Semua bulan · {hasilCariRiwayat.length} nota ·{' '}
+              <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(hasilCariRiwayat.reduce((s, p) => s + p.total, 0))}</b>
+            </>
+          ) : (
+            <>
+              {pembelianBulan.length} nota · <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(totalBulan)}</b>
+            </>
+          )}
+        </p>
+        {daftarRiwayat.some((p) => p.dataLama) && (
+          <details style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
+            <summary style={{ cursor: 'pointer' }}>📥 = data lama (dipindah dari Pengeluaran) ⓘ</summary>
+            <p style={{ margin: '4px 0 0' }}>
+              Belanja sebelum ada 🛒 Pembelian, dipindah dari Pengeluaran. Yang barangnya nggak bisa dipastikan masih ada di Laporan → Pengeluaran
+              (kategori "Belanja Stok").
             </p>
-          </>
+          </details>
         )}
         {isLoading && <p style={{ color: '#888' }}>Memuat…</p>}
         {!isLoading && daftarRiwayat.length === 0 && (
           <p style={{ color: '#888', textAlign: 'center' }}>{hasilCariRiwayat ? '🔍 Tidak ada pembelian yang cocok.' : '📭 Belum ada pembelian bulan ini.'}</p>
         )}
-        {!hasilCariRiwayat && bulanLihat <= '2026-11' && (
-          <p style={{ fontSize: 12, color: '#888' }}>
-            ⓘ 📥 Data lama = belanja sebelum ada 🛒 Pembelian (dipindah dari Pengeluaran). Yang barangnya nggak bisa dipastikan masih ada di Laporan →
-            Pengeluaran (kategori "Belanja Stok").
-          </p>
-        )}
-        <div className="table-scroll" style={{ maxHeight: '60vh' }}>
-          {daftarRiwayat.map((p) => (
-            <ItemPembelian key={p.id} p={p} sibuk={prosesId === p.id} onTerima={() => terima(p)} onBatal={() => batalkan(p)} />
-          ))}
-        </div>
+        {daftarRiwayat.map((p) => (
+          <ItemPembelian key={p.id} p={p} sibuk={prosesId === p.id} onTerima={() => terima(p)} onBatal={() => batalkan(p)} />
+        ))}
       </div>
+      )}
     </div>
   )
 }
@@ -438,7 +503,7 @@ function ItemPembelian({ p, sibuk, onTerima, onBatal }) {
   return (
     <div style={{ borderTop: '1px solid #eee', padding: '10px 0' }}>
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-        <div>
+        <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
           <b>{p.tanggal}</b> {p.namaSupplier && <span>· {p.namaSupplier}</span>}{' '}
           <span className="badge" style={{ background: p.statusBayar === 'Hutang' ? '#ffedd5' : '#dcfce7', color: p.statusBayar === 'Hutang' ? '#c2410c' : '#15803d' }}>
             {p.statusBayar === 'Hutang' ? '🚚 Hutang' : '✅ Lunas'}
@@ -449,7 +514,7 @@ function ItemPembelian({ p, sibuk, onTerima, onBatal }) {
             <small style={{ color: '#888' }}> · datang {p.tanggalTerima}</small>
           )}
         </div>
-        <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(p.total)}</b>
+        <b style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{formatRupiah(p.total)}</b>
       </div>
       <div style={{ fontSize: 13, color: '#555', marginTop: 4 }}>
         {p.items.map((it, i) => (
@@ -478,7 +543,7 @@ function ItemPembelian({ p, sibuk, onTerima, onBatal }) {
   )
 }
 
-function BarisPembelian({ r, sudahDatang, onUbah, onHapus }) {
+function BarisPembelian({ r, terakhir, sudahDatang, onUbah, onHapus }) {
   const b = r.b
   if (!b) {
     return (
@@ -505,13 +570,22 @@ function BarisPembelian({ r, sudahDatang, onUbah, onHapus }) {
       <div className="row" style={{ marginTop: 6, flexWrap: 'nowrap', alignItems: 'flex-end' }}>
         <div className="field" style={{ flex: '1 1 0', marginBottom: 0 }}>
           <label style={{ fontSize: 12 }}>Jumlah ({b.satuan || 'PCS'})</label>
-          <input type="number" inputMode="numeric" min="1" value={r.teksJumlah} onChange={(e) => onUbah({ jumlah: e.target.value })} placeholder="0" />
+          <input id={'jumlah-beli-' + b.kode} type="number" inputMode="numeric" min="1" value={r.teksJumlah} onChange={(e) => onUbah({ jumlah: e.target.value })} placeholder="0" />
         </div>
         <div className="field" style={{ flex: '1.4 1 0', marginBottom: 0 }}>
           <label style={{ fontSize: 12 }}>Harga beli / {b.satuan || 'PCS'}</label>
           <input type="number" inputMode="numeric" min="0" value={r.teksHarga} onChange={(e) => onUbah({ harga: e.target.value })} placeholder="Rp" />
         </div>
       </div>
+      {terakhir && (
+        <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
+          🕘 Terakhir beli <b>{formatRupiah(terakhir.harga)}</b> · {tanggalPendek(terakhir.tanggal)}
+          {terakhir.namaSupplier ? ' · ' + terakhir.namaSupplier : ''}
+          {r.harga != null && r.harga > 0 && r.harga !== terakhir.harga && (
+            <b style={{ color: r.harga > terakhir.harga ? '#c2410c' : '#15803d' }}> {r.harga > terakhir.harga ? '▲ naik' : '▼ turun'}</b>
+          )}
+        </div>
+      )}
       <div style={{ fontSize: 12, marginTop: 6, display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <span>
           {!sudahDatang ? (

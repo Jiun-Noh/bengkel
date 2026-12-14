@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useBarangQuery, useBarangMutations } from '../hooks/useBarang'
 import { useJasaQuery } from '../hooks/useJasa'
 import { useRiwayatQuery, useRiwayatMutations } from '../hooks/useRiwayat'
@@ -11,7 +11,9 @@ import { cetakNota } from '../lib/cetakNota'
 import { linkWhatsApp, teksNotaWA } from '../lib/whatsapp'
 import Modal from '../components/common/Modal'
 import AksiPemilik from '../components/common/AksiPemilik'
-import FilterPeriode from '../components/common/FilterPeriode'
+import FilterPeriode, { labelPeriode } from '../components/common/FilterPeriode'
+import BarTab from '../components/common/BarTab'
+import { CARA_BAYAR, ikonCaraBayar, FormPelunasan, useCatatPelunasan, pesanPelunasan } from '../components/common/Pelunasan'
 
 const FORM_KOSONG = {
   namaPelanggan: '',
@@ -20,12 +22,12 @@ const FORM_KOSONG = {
   jenisMotor: '',
   caraBayar: 'Tunai',
   uangdibayarkan: '0',
+  // ✅ Lunas (toggle): selama nyala, uang dibayarkan = total bayar (ikut berubah kalau total berubah).
+  // dpSebelumLunas = isi kolom sebelum Lunas dinyalakan → dikembalikan waktu dimatikan.
+  lunasPenuh: false,
+  dpSebelumLunas: '0',
 }
 
-const CARA_BAYAR = ['Tunai', 'QRIS', 'Transfer', 'Kartu Debit', 'Kartu Kredit']
-function ikonCaraBayar(c) {
-  return c === 'Tunai' ? '💵' : c === 'QRIS' ? '📱' : c === 'Transfer' ? '🏦' : c === 'Kartu Debit' ? '🏧' : '💳'
-}
 
 // Pembeli cepat tanpa data pelanggan dicatat "Umum" (tombol 🚶 Pelanggan Umum). Data lama bisa
 // tertulis "Unknown" (diketik manual) atau "-" (nama kosong) — semuanya diperlakukan sama: nggak
@@ -94,6 +96,7 @@ export default function TransaksiPage() {
   const { jualBarang } = useBarangMutations()
   const { tambahRiwayat, hapusRiwayat, ubahRiwayat } = useRiwayatMutations()
   const { prosesPoin, earnPoinSaatLunas, batalkanPoinUntukRiwayat } = usePoinMutations()
+  const catatPelunasan = useCatatPelunasan()
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
 
@@ -103,6 +106,10 @@ export default function TransaksiPage() {
   })
   const [form, setForm] = useState(() => ({ ...FORM_KOSONG, ...(draftAwal?.form || {}) }))
   const [keranjang, setKeranjang] = useState(() => draftAwal?.keranjang || [])
+  // Kotak 💳 Cara Pembayaran: selama belum kelihatan di layar, muncul bar total di bawah (BarBayar)
+  const refBayar = useRef(null)
+  const refDP = useRef(null)
+  const [bayarTerlihat, setBayarTerlihat] = useState(false)
   const [kodeJual, setKodeJual] = useState('')
   const [keranjangJasa, setKeranjangJasa] = useState(() => draftAwal?.keranjangJasa || [])
   const [jasaCari, setJasaCari] = useState('')
@@ -129,7 +136,21 @@ export default function TransaksiPage() {
   const [saving, setSaving] = useState(false)
   const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
+  // Halaman dipecah 2 tab: input transaksi baru & riwayat. Tiap masuk Transaksi mulai dari Input.
+  const [tabTransaksi, setTabTransaksi] = useState('input') // 'input' | 'riwayat'
+  useEffect(() => {
+    const el = refBayar.current
+    if (!el) return undefined
+    const obs = new IntersectionObserver(([e]) => setBayarTerlihat(e.isIntersecting))
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [tabTransaksi])
+  function gantiTabTransaksi(t) {
+    setTabTransaksi(t)
+    window.scrollTo(0, 0)
+  }
   const [cari, setCari] = useState('')
+  const [bukaRincian, setBukaRincian] = useState(false)
   const [filterDari, setFilterDari] = useState(awalBulanIniISO())
   const [filterSampai, setFilterSampai] = useState(hariIniISO())
   const [detailId, setDetailId] = useState(null)
@@ -161,7 +182,7 @@ export default function TransaksiPage() {
   const totalBayarBersih = Math.max(0, totalBayarCart - diskonPoin)
   const poinAkanDidapat = hitungPoinDidapat(totalBayarBersih)
 
-  const dpNum = parseInt(form.uangdibayarkan, 10) || 0
+  const dpNum = form.lunasPenuh ? totalBayarBersih : parseInt(form.uangdibayarkan, 10) || 0
   const sisaCart = Math.max(0, totalBayarBersih - dpNum)
 
   const daftarPelanggan = useMemo(() => {
@@ -412,6 +433,14 @@ export default function TransaksiPage() {
       notify(`⚠️ Total % Bagi Hasil Mekanik (${totalPersenMekanik}%) melebihi batas maksimal ${MAX_PERSEN_MEKANIK}%!`, 'error')
       return
     }
+    // Uang dibayarkan kurang → tanya dulu, biar nggak kesimpan "Belum Lunas" gara-gara lupa isi
+    if (sisaCart > 0) {
+      const ok = await confirm(
+        `⚠️ Uang dibayarkan ${formatRupiah(dpNum)} — masih kurang ${formatRupiah(sisaCart)}.\n\n` +
+          'Simpan sebagai BELUM LUNAS?\n(Kalau sudah dibayar penuh: tekan Batal, lalu ✅ Lunas.)',
+      )
+      if (!ok) return
+    }
 
     setSaving(true)
     try {
@@ -509,7 +538,7 @@ export default function TransaksiPage() {
     dataTampil.forEach((r) => {
       const n = r.totalBayar || 0
       total += n
-      const c = (r.caraBayar || '').toUpperCase()
+      const c = (r.caraBayar || 'Tunai').toUpperCase() // kosong = Tunai (sama seperti yang ditampilkan di kartu)
       if (c.includes('TUNAI')) tunai += n
       else if (c.includes('QRIS')) qris += n
       else if (c.includes('TRANSFER')) transfer += n
@@ -556,10 +585,24 @@ export default function TransaksiPage() {
   const detailRiwayat = detailId != null ? riwayat.find((r) => r.id === detailId) || null : null
   const editRiwayat = editId != null ? riwayat.find((r) => r.id === editId) || null : null
 
+  // Tanda "masih ada transaksi yang lagi diisi" di tab Input (kelihatan waktu lagi buka Riwayat).
+  const jumlahIsiDraft = keranjang.length + keranjangJasa.length
+  const adaDraft = !draftKosong({ form, keranjang, keranjangJasa, keranjangMekanik })
+
   return (
     <div>
+      <BarTab
+        daftar={[
+          // Lagi di Riwayat tapi masih ada transaksi yang diisi → tanda di tab Input biar nggak lupa.
+          { kunci: 'input', label: '🛒 Input Baru', tanda: tabTransaksi !== 'input' && adaDraft ? (jumlahIsiDraft || '•') : null },
+          { kunci: 'riwayat', label: '📝 Riwayat' },
+        ]}
+        aktif={tabTransaksi}
+        onPilih={gantiTabTransaksi}
+      />
+
+      {tabTransaksi === 'input' && (
       <div className="card">
-        <h2>🛒 Input Transaksi Baru</h2>
         {baruDisimpan && (() => {
           const saldo = hitungSaldoPoin(poinLedger, baruDisimpan.nomorHP, hariIniISO())
           const wa = linkWhatsApp(baruDisimpan.nomorHP, teksNotaWA(baruDisimpan, saldo))
@@ -588,9 +631,22 @@ export default function TransaksiPage() {
           </div>
         )}
 
-        <h3 style={{ fontSize: 15 }}>👤 Data Pelanggan</h3>
+        <h3 style={{ fontSize: 15, marginTop: 0 }}>👤 Data Pelanggan</h3>
         <div className="field" style={{ position: 'relative' }}>
-          <label>Nama Pelanggan</label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <label style={{ margin: 0 }}>Nama Pelanggan</label>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{
+                padding: '2px 10px', minHeight: 28, fontSize: 12, borderRadius: 999,
+                background: form.namaPelanggan === NAMA_UMUM ? '#2563eb' : '#eef2f7', color: form.namaPelanggan === NAMA_UMUM ? 'white' : '#334155',
+              }}
+              onClick={() => setForm((f) => ({ ...f, namaPelanggan: NAMA_UMUM }))}
+            >
+              🚶 Pelanggan Umum
+            </button>
+          </div>
           <input
             value={form.namaPelanggan}
             onChange={(e) => { setForm((f) => ({ ...f, namaPelanggan: kapitalNama(e.target.value) })); setSaranAktif('nama') }}
@@ -600,37 +656,30 @@ export default function TransaksiPage() {
           {saranAktif === 'nama' && saranList.length > 0 && (
             <SaranBox saranList={saranList} onPilih={pilihPelanggan} />
           )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            style={{ marginTop: 6, background: form.namaPelanggan === NAMA_UMUM ? '#2563eb' : '#ddd', color: form.namaPelanggan === NAMA_UMUM ? 'white' : '#333' }}
-            onClick={() => setForm((f) => ({ ...f, namaPelanggan: NAMA_UMUM }))}
-          >
-            🚶 Pelanggan Umum
-          </button>
         </div>
         <div className="field">
           <label>Nomor HP</label>
-          <input value={form.nomorHP} onChange={(e) => isiDariHP(e.target.value)} placeholder="📱 Nomor HP / WhatsApp" />
-          <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>
-            ⓘ Pelanggan buru-buru? Cukup minta Nomor HP-nya — poin tetap tercatat walau nama nggak diisi.
-          </p>
+          {/* Pelanggan buru-buru? Cukup Nomor HP — poin tetap tercatat walau nama kosong */}
+          <input value={form.nomorHP} onChange={(e) => isiDariHP(e.target.value)} placeholder="📱 Nomor HP / WhatsApp" inputMode="tel" />
         </div>
-        <div className="field" style={{ position: 'relative' }}>
+        {/* Plat & motor pendek → sebaris */}
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+        <div className="field" style={{ position: 'relative', flex: '1 1 130px' }}>
           <label>Nomor Plat</label>
           <input
             value={form.platKendaraan}
             onChange={(e) => { setForm((f) => ({ ...f, platKendaraan: e.target.value.toUpperCase() })); setSaranAktif('plat') }}
             onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
-            placeholder="Contoh: DK 1234 AB"
+            placeholder="DK 1234 AB"
           />
           {saranAktif === 'plat' && saranList.length > 0 && (
             <SaranBox saranList={saranList} onPilih={pilihPelanggan} />
           )}
         </div>
-        <div className="field">
+        <div className="field" style={{ flex: '1 1 130px' }}>
           <label>Jenis Motor</label>
-          <input value={form.jenisMotor} onChange={(e) => setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() }))} placeholder="Contoh: HONDA BEAT" />
+          <input value={form.jenisMotor} onChange={(e) => setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() }))} placeholder="HONDA BEAT" />
+        </div>
         </div>
 
         {riwayatPelangganAktif.length > 0 && (
@@ -650,14 +699,13 @@ export default function TransaksiPage() {
           </div>
         )}
 
-        <h3 style={{ fontSize: 15 }}>🔧 Jenis Jasa Service</h3>
-        <p style={{ fontSize: 12, color: '#888', marginTop: -8 }}>
-          ⓘ Bisa tambah lebih dari satu jasa kalau motor dikerjakan beberapa servis sekaligus.
-        </p>
+        <h3 style={{ fontSize: 15 }}>
+          🔧 Jasa Service <small style={{ fontWeight: 400, color: '#888', fontSize: 12 }}>· boleh lebih dari satu</small>
+        </h3>
         <div className="row">
           <div style={{ flex: '2 1 160px', position: 'relative' }}>
             <input
-              placeholder="🔍 Cari/Ketik Jenis Jasa..."
+              placeholder="🔍 Cari jasa…"
               value={jasaCari}
               onChange={(e) => { setJasaCari(e.target.value); setSaranJasaAktif(true) }}
               onFocus={() => setSaranJasaAktif(true)}
@@ -675,37 +723,34 @@ export default function TransaksiPage() {
             />
           </div>
         </div>
-        <button className="btn" type="button" style={{ marginTop: 8 }} onClick={tambahJasaKeKeranjang}>➕ Tambah Jasa</button>
+        {/* Tombol bantu (masuk keranjang), bukan tombol utama → gaya garis biru, biar nggak mirip "✅ Selesai & Simpan" */}
+        <button
+          className="btn btn-sm"
+          type="button"
+          style={{ marginTop: 8, background: 'white', color: '#1d4ed8', border: '1.5px solid #93c5fd' }}
+          onClick={tambahJasaKeKeranjang}
+        >
+          ➕ Tambah Jasa
+        </button>
 
         {keranjangJasa.length > 0 && (
-          <div className="table-wrap" style={{ marginTop: 10 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Nama Jasa</th>
-                  <th className="angka">Harga</th>
-                  <th className="tengah">Hapus</th>
-                </tr>
-              </thead>
-              <tbody>
-                {keranjangJasa.map((j) => (
-                  <tr key={j.id}>
-                    <td>{j.nama}</td>
-                    <td className="angka">{formatRupiah(j.harga)}</td>
-                    <td className="tengah">
-                      <button className="btn btn-red btn-sm" onClick={() => hapusJasaDariKeranjang(j.id)}>X</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div style={DAFTAR_KERANJANG}>
+            {keranjangJasa.map((j) => (
+              <div key={j.id} style={BARIS_KERANJANG}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>🔧 {j.nama}</span>
+                <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(j.harga)}</b>
+                <button type="button" className="btn btn-red btn-sm" style={TOMBOL_HAPUS_KECIL} onClick={() => hapusJasaDariKeranjang(j.id)} aria-label="Hapus jasa">✕</button>
+              </div>
+            ))}
           </div>
         )}
 
-        <h3 style={{ fontSize: 15, marginTop: 15 }}>👨‍🔧 Mekanik</h3>
-        <p style={{ fontSize: 12, color: '#888', marginTop: -8 }}>
-          ⓘ Bisa pilih lebih dari satu kalau dikerjakan bersama. % Bagi Hasil terisi otomatis dari pengaturan Staff (Solo / Bersama), total maksimal {MAX_PERSEN_MEKANIK}%.{!bolehUbahPersenMekanik && ' Angka tidak bisa diubah kasir.'}
-        </p>
+        <h3 style={{ fontSize: 15, marginTop: 15 }}>
+          👨‍🔧 Mekanik{' '}
+          <small style={{ fontWeight: 400, color: '#888', fontSize: 12 }} title={`% Bagi Hasil terisi otomatis dari pengaturan Staff (Solo / Bersama).${bolehUbahPersenMekanik ? '' : ' Angka tidak bisa diubah kasir.'}`}>
+            · boleh lebih dari satu · maks. {MAX_PERSEN_MEKANIK}%
+          </small>
+        </h3>
         <div style={{ position: 'relative' }}>
           <input
             placeholder="🔍 Cari/Pilih Mekanik..."
@@ -718,52 +763,41 @@ export default function TransaksiPage() {
         </div>
 
         {keranjangMekanik.length > 0 && (
-          <div className="table-wrap" style={{ marginTop: 10 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Nama Mekanik</th>
-                  <th className="tengah">% Bagi Hasil</th>
-                  <th className="tengah">Hapus</th>
-                </tr>
-              </thead>
-              <tbody>
-                {keranjangMekanik.map((m) => (
-                  <tr key={m.nama}>
-                    <td>👨‍🔧 {m.nama}</td>
-                    <td className="tengah">
-                      {bolehUbahPersenMekanik ? (
-                        <>
-                          <input
-                            type="number"
-                            min="0"
-                            max={MAX_PERSEN_MEKANIK}
-                            step="0.1"
-                            value={m.persen}
-                            onChange={(e) => ubahPersenMekanik(m.nama, e.target.value)}
-                            style={{ width: 70, textAlign: 'right' }}
-                          />%
-                        </>
-                      ) : (
-                        <strong>{m.persen}%</strong>
-                      )}
-                    </td>
-                    <td className="tengah">
-                      <button className="btn btn-red btn-sm" onClick={() => hapusMekanikDariKeranjang(m.nama)}>X</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p style={{ marginTop: 6, fontSize: 12, fontWeight: 700, color: melebihiBatasMekanik ? '#c00' : '#888' }}>
-              Total: {totalPersenMekanik}% {melebihiBatasMekanik && '⚠️ melebihi batas!'}
-            </p>
+          <div style={DAFTAR_KERANJANG}>
+            {keranjangMekanik.map((m) => (
+              <div key={m.nama} style={BARIS_KERANJANG}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>👨‍🔧 {m.nama}</span>
+                {bolehUbahPersenMekanik ? (
+                  <span style={{ whiteSpace: 'nowrap' }}>
+                    <input
+                      type="number"
+                      min="0"
+                      max={MAX_PERSEN_MEKANIK}
+                      step="0.1"
+                      inputMode="decimal"
+                      value={m.persen}
+                      onChange={(e) => ubahPersenMekanik(m.nama, e.target.value)}
+                      style={{ width: 64, textAlign: 'right', padding: '4px 6px', minHeight: 32 }}
+                      aria-label={'% bagi hasil ' + m.nama}
+                    />{' '}%
+                  </span>
+                ) : (
+                  <b>{m.persen}%</b>
+                )}
+                <button type="button" className="btn btn-red btn-sm" style={TOMBOL_HAPUS_KECIL} onClick={() => hapusMekanikDariKeranjang(m.nama)} aria-label="Hapus mekanik">✕</button>
+              </div>
+            ))}
+            {(keranjangMekanik.length > 1 || melebihiBatasMekanik) && (
+              <div style={{ padding: '4px 10px', fontSize: 12, fontWeight: 700, color: melebihiBatasMekanik ? '#c00' : '#888', textAlign: 'right' }}>
+                Total: {totalPersenMekanik}% {melebihiBatasMekanik && '⚠️ melebihi batas!'}
+              </div>
+            )}
           </div>
         )}
 
         <h3 style={{ fontSize: 15, marginTop: 15 }}>📦 Barang</h3>
         {barangCepat.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 6px', marginBottom: 8, paddingTop: 6 }}>
             {barangCepat.map((b) => {
               const habis = (b.stok || 0) <= 0
               const diKeranjang = keranjang.find((x) => x.kode === b.kode)?.jumlah || 0
@@ -775,12 +809,26 @@ export default function TransaksiPage() {
                   onClick={() => pilihBarang(b)}
                   title={habis ? 'Stok habis' : `Stok ${b.stok}`}
                   style={{
-                    border: '1px solid ' + (diKeranjang ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
+                    position: 'relative', border: '1px solid ' + (diKeranjang ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
                     background: habis ? '#f3f4f6' : diKeranjang ? '#dbeafe' : 'white', color: habis ? '#aaa' : '#1e293b',
-                    fontSize: 13, cursor: habis ? 'not-allowed' : 'pointer', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    fontSize: 13, cursor: habis ? 'not-allowed' : 'pointer', maxWidth: '100%',
                   }}
                 >
-                  {habis ? '❌' : '＋'} {b.nama}{diKeranjang ? ` (${diKeranjang})` : ''}
+                  <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {habis ? '❌' : '＋'} {b.nama}
+                  </span>
+                  {/* Jumlah di keranjang = badge di pojok, bukan teks tambahan → lebar tombol tetap, nggak bikin pindah baris */}
+                  {diKeranjang > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute', top: -7, right: -5, minWidth: 20, height: 20, padding: '0 5px', borderRadius: 999,
+                        background: '#2563eb', color: 'white', fontSize: 11, fontWeight: 700, lineHeight: '20px', textAlign: 'center',
+                        boxSizing: 'border-box', pointerEvents: 'none',
+                      }}
+                    >
+                      {diKeranjang}
+                    </span>
+                  )}
                 </button>
               )
             })}
@@ -820,63 +868,127 @@ export default function TransaksiPage() {
           </div>
         )}
 
-        <div style={{ marginTop: 12, padding: 10, background: '#f9f9f9', borderRadius: 6 }}>
-          <p><strong>Total Barang:</strong> {formatRupiah(totalBrgCart)}</p>
-          <p><strong>Biaya Jasa:</strong> {formatRupiah(totalJasaCart)}</p>
-          {diskonPoin > 0 && (
-            <p className="merah"><strong>Diskon Poin ({poinDigunakanEfektif} poin):</strong> −{formatRupiah(diskonPoin)}</p>
-          )}
-          <hr />
-          <p style={{ fontWeight: 700, fontSize: 16 }}>TOTAL BAYAR: {formatRupiah(totalBayarBersih)}</p>
-          {poinAkanDidapat > 0 && (
-            <p style={{ fontSize: 12, color: '#888' }}>
-              🎁 Poin yang akan didapat dari transaksi ini: {poinAkanDidapat}
-              {sisaCart > 0 && ' (baru dikreditkan setelah lunas)'}
-            </p>
-          )}
-        </div>
-
-        <div style={{ marginTop: 12, padding: 10, background: '#f0f8ff', borderRadius: 6 }}>
-          <h3 style={{ fontSize: 15 }}>💳 Cara Pembayaran</h3>
-          <div className="row">
-            {CARA_BAYAR.map((c) => (
-              <label key={c} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input type="radio" name="caraBayar" checked={form.caraBayar === c} onChange={() => setForm((f) => ({ ...f, caraBayar: c }))} style={{ width: 'auto', minHeight: 'auto' }} />
-                {ikonCaraBayar(c)} {c}
-              </label>
-            ))}
+        {/* 💳 Pembayaran — total ada di sini (bar total di bawah layar hilang waktu kotak ini kelihatan) */}
+        <div ref={refBayar} style={{ marginTop: 12, padding: 10, background: '#f0f8ff', borderRadius: 6, scrollMarginTop: 120 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700, fontSize: 15 }}>💳 TOTAL BAYAR</span>
+            <b style={{ fontSize: 20, whiteSpace: 'nowrap' }}>{formatRupiah(totalBayarBersih)}</b>
+          </div>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+            Barang {formatRupiah(totalBrgCart)} · Jasa {formatRupiah(totalJasaCart)}
+            {diskonPoin > 0 && <span style={{ color: '#dc2626' }}> · Diskon poin −{formatRupiah(diskonPoin)}</span>}
+            {poinAkanDidapat > 0 && <> · 🎁 +{poinAkanDidapat} poin{sisaCart > 0 && ' (setelah lunas)'}</>}
+          </div>
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', margin: '10px -2px 0', padding: '0 2px' }}>
+            {CARA_BAYAR.map((c) => {
+              const dipilih = form.caraBayar === c
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={dipilih}
+                  onClick={() => setForm((f) => ({ ...f, caraBayar: c }))}
+                  style={{
+                    flexShrink: 0, whiteSpace: 'nowrap', borderRadius: 999, padding: '6px 12px', minHeight: 36, fontSize: 13, cursor: 'pointer',
+                    border: '1px solid ' + (dipilih ? '#2563eb' : '#cbd5e1'), background: dipilih ? '#2563eb' : 'white', color: dipilih ? 'white' : '#334155',
+                    fontWeight: dipilih ? 700 : 400,
+                  }}
+                >
+                  {ikonCaraBayar(c)} {c}
+                </button>
+              )
+            })}
           </div>
           <div className="field" style={{ marginTop: 10 }}>
-            <label>💰 DP / Uang Dibayarkan</label>
-            <input type="number" min="0" value={form.uangdibayarkan} onChange={(e) => setForm((f) => ({ ...f, uangdibayarkan: e.target.value }))} />
-            <p style={{ marginTop: 6 }}>Sisa Bayar: <strong>{formatRupiah(sisaCart)}</strong></p>
-          </div>
-          <div className="field" style={{ marginTop: 10 }}>
-            <label>🎁 Gunakan Poin</label>
-            <input
-              type="number"
-              min="0"
-              value={poinDigunakan}
-              onChange={(e) => setPoinDigunakan(e.target.value)}
-              placeholder={`Min. ${MIN_POIN_PAKAI} poin`}
-              disabled={saldoPoin < MIN_POIN_PAKAI}
-            />
-            <p style={{ marginTop: 6, fontSize: 12, color: '#888' }}>
-              {form.nomorHP.trim()
-                ? `Saldo poin pelanggan ini: ${saldoPoin} (min. ${MIN_POIN_PAKAI} buat dipakai, 1 poin = ${formatRupiah(NILAI_RUPIAH_PER_POIN)})`
-                : 'Isi Nomor HP dulu buat cek saldo poin pelanggan.'}
+            <label>💰 Uang Dibayarkan (DP)</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="number"
+                min="0"
+                inputMode="numeric"
+                ref={refDP}
+                value={form.lunasPenuh ? String(totalBayarBersih) : form.uangdibayarkan}
+                // Ketik sendiri (mis. bayar sebagian) → Lunas otomatis mati, angka yang diketik dipakai
+                onChange={(e) => setForm((f) => ({ ...f, uangdibayarkan: e.target.value, lunasPenuh: false }))}
+                onFocus={(e) => e.target.value === '0' && e.target.select()}
+                style={{ flex: 1, minWidth: 0 }}
+              />
+              {/* Hampir semua transaksi dibayar penuh → sekali ketuk, nggak perlu ngetik totalnya */}
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-pressed={!!form.lunasPenuh}
+                disabled={totalBayarBersih <= 0 && !form.lunasPenuh}
+                style={{
+                  flexShrink: 0, whiteSpace: 'nowrap',
+                  background: form.lunasPenuh ? '#16a34a' : 'white',
+                  color: form.lunasPenuh ? 'white' : '#15803d', border: '1.5px solid #16a34a',
+                }}
+                onClick={() => {
+                  if (form.lunasPenuh) {
+                    // Matikan → kembali ke angka sebelumnya & kursor ke kolom, siap diubah
+                    setForm((f) => ({ ...f, lunasPenuh: false, uangdibayarkan: f.dpSebelumLunas ?? '0' }))
+                    setTimeout(() => refDP.current?.select(), 0)
+                  } else {
+                    setForm((f) => ({ ...f, lunasPenuh: true, dpSebelumLunas: f.uangdibayarkan }))
+                  }
+                }}
+              >
+                {form.lunasPenuh ? '✅ Lunas' : '☐ Lunas'}
+              </button>
+            </div>
+            <p style={{ marginTop: 6, fontWeight: 600, color: sisaCart > 0 ? '#c2410c' : '#15803d' }}>
+              {sisaCart > 0 ? <>⚠️ Sisa {formatRupiah(sisaCart)} · Belum Lunas</> : totalBayarBersih > 0 ? '✅ Lunas' : null}
             </p>
           </div>
-          <div className="row">
+          {/* 🎁 Poin: kolomnya cuma muncul kalau pelanggan ini memang bisa pakai poin */}
+          {saldoPoin >= MIN_POIN_PAKAI || poinDigunakan ? (
+            <div className="field" style={{ marginTop: 10 }}>
+              <label>🎁 Gunakan Poin <small style={{ fontWeight: 400, color: '#888' }}>(saldo {saldoPoin})</small></label>
+              <input
+                type="number"
+                min="0"
+                inputMode="numeric"
+                value={poinDigunakan}
+                onChange={(e) => setPoinDigunakan(e.target.value)}
+                placeholder={`Min. ${MIN_POIN_PAKAI} poin · 1 poin = ${formatRupiah(NILAI_RUPIAH_PER_POIN)}`}
+              />
+            </div>
+          ) : (
+            form.nomorHP.trim() && (
+              <p style={{ fontSize: 12, color: '#888', margin: '0 0 10px' }}>
+                🎁 Saldo poin {saldoPoin} (min. {MIN_POIN_PAKAI} buat dipakai)
+              </p>
+            )
+          )}
+          {/* Kosongkan sengaja dibuat kecil & dijauhkan dari tombol Simpan, biar nggak kepencet */}
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
             <button className="btn" onClick={selesaikanTransaksi} disabled={saving}>{saving ? 'Menyimpan…' : '✅ Selesai & Simpan'}</button>
-            <button className="btn btn-orange" onClick={resetSemua}>🗑️ Kosongkan</button>
+            <button
+              className="btn btn-sm"
+              type="button"
+              style={{ marginLeft: 'auto', background: 'white', color: '#dc2626', border: '1px solid #fca5a5', fontSize: 13 }}
+              onClick={resetSemua}
+            >
+              🗑️ Kosongkan
+            </button>
           </div>
         </div>
       </div>
+      )}
 
+      {tabTransaksi === 'input' && jumlahIsiDraft > 0 && !bayarTerlihat && (
+        <BarBayar
+          jumlah={jumlahIsiDraft}
+          total={totalBayarBersih}
+          onBayar={() => refBayar.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        />
+      )}
+
+      {tabTransaksi === 'riwayat' && (
       <div className="card">
         <h2>📝 Riwayat Penjualan</h2>
-        <div style={{ marginBottom: 12, padding: 10, background: '#f0f7ff', borderRadius: 6 }}>
+        <div style={{ marginBottom: 10, padding: 10, background: '#f0f7ff', borderRadius: 6 }}>
           <div style={{ position: 'relative' }}>
             <input
               placeholder="🔍 Ketik Nama / Plat / Nomor HP..."
@@ -904,14 +1016,37 @@ export default function TransaksiPage() {
           <div style={cari.trim() ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!cari.trim()}>
             <FilterPeriode dari={filterDari} sampai={filterSampai} onChange={(d, s) => { setFilterDari(d); setFilterSampai(s) }} />
           </div>
-          {cari.trim() ? (
-            <p style={{ fontSize: 12, color: '#1d4ed8', marginTop: 6, marginBottom: 0, fontWeight: 600 }}>
-              🔍 Mencari di semua periode — hapus kata kunci untuk kembali ke filter tanggal.
-            </p>
-          ) : (
-            <p style={{ fontSize: 12, color: '#888', marginTop: 6, marginBottom: 0 }}>
-              ⓘ Bawaannya menampilkan transaksi bulan ini. Pilih tombol periode atau ubah tanggal untuk lihat periode lain. Kalau mengetik di kolom cari, yang dicari semua periode.
-            </p>
+          {/* Satu baris ringkasan: periode/hasil cari + jumlah + total. Rincian per cara bayar dilipat. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 13, flexWrap: 'wrap' }}>
+            <span style={{ flex: 1, minWidth: 0, color: cari.trim() ? '#1d4ed8' : '#334155', fontWeight: 600 }}>
+              {cari.trim() ? '🔍 Semua periode' : `📅 ${labelPeriode(filterDari, filterSampai)}`}
+              {' · '}{ringkasan.jumlah} transaksi · <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(ringkasan.total)}</b>
+            </span>
+            {ringkasan.jumlah > 0 && (
+              <button
+                type="button"
+                onClick={() => setBukaRincian((v) => !v)}
+                style={{ border: 'none', background: 'none', padding: '4px 0', minHeight: 0, color: '#2563eb', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Rincian {bukaRincian ? '▲' : '▾'}
+              </button>
+            )}
+          </div>
+          {bukaRincian && ringkasan.jumlah > 0 && (
+            <div style={{ marginTop: 6, padding: '8px 10px', background: 'white', borderRadius: 6, fontSize: 13, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '2px 12px' }}>
+              {[
+                ['💵 Tunai', ringkasan.tunai],
+                ['📱 QRIS', ringkasan.qris],
+                ['🏦 Transfer', ringkasan.transfer],
+                ['🏧 Kartu Debit', ringkasan.kartuDebit],
+                ['💳 Kartu Kredit', ringkasan.kartuKredit],
+              ].map(([label, n]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 6, color: n ? '#1e293b' : '#aaa' }}>
+                  <span>{label}</span>
+                  <b>{formatRupiah(n)}</b>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
@@ -941,16 +1076,8 @@ export default function TransaksiPage() {
           ))}
         </div>
 
-        <div style={{ marginTop: 12, padding: 12, background: '#e8f5e9', borderRadius: 6, fontWeight: 700, lineHeight: 1.8 }}>
-          <div>📊 Jumlah Transaksi: {ringkasan.jumlah}</div>
-          <div>💰 Total Semua Bayar: {formatRupiah(ringkasan.total)}</div>
-          <div style={{ color: '#2e7d32' }}>
-            💵 Tunai: {formatRupiah(ringkasan.tunai)} &nbsp;|&nbsp; 📱 QRIS: {formatRupiah(ringkasan.qris)} &nbsp;|&nbsp; 🏦 Transfer: {formatRupiah(ringkasan.transfer)}
-            <br />
-            🏧 Kartu Debit: {formatRupiah(ringkasan.kartuDebit)} &nbsp;|&nbsp; 💳 Kartu Kredit: {formatRupiah(ringkasan.kartuKredit)}
-          </div>
-        </div>
       </div>
+      )}
 
       {detailRiwayat && (
         <Modal title="📋 Detail Transaksi" onClose={() => setDetailId(null)}>
@@ -998,7 +1125,7 @@ export default function TransaksiPage() {
       )}
 
       {editRiwayat && (
-        <EditRiwayatModal
+        <EditRiwayatModal key={editRiwayat.id}
           data={editRiwayat}
           pemilik={profil?.peran === 'pemilik'}
           poinSudahMasuk={poinLedger.some((l) => l.riwayatId === editRiwayat.id && l.jenis === 'earn')}
@@ -1042,22 +1169,9 @@ export default function TransaksiPage() {
             }
           }}
           onCatatPelunasan={async (nominal, caraBayar) => {
-            const uangBaru = (editRiwayat.uangdibayarkan || 0) + nominal
-            const sisaSebelum = editRiwayat.sisaBayar || 0
-            const sisaBaru = Math.max(0, sisaSebelum - nominal)
             try {
-              await ubahRiwayat(editRiwayat.id, { uangdibayarkan: uangBaru, sisa_bayar: sisaBaru, cara_bayar: caraBayar })
-              // Poin baru dikreditkan pas transaksi ini LUNAS buat pertama kalinya (belum lunas → lunas).
-              if (sisaSebelum > 0 && sisaBaru <= 0) {
-                await earnPoinSaatLunas({
-                  nomorHP: editRiwayat.nomorHP,
-                  nama: editRiwayat.namaPelanggan,
-                  tanggalISO: hariIniISO(),
-                  riwayatId: editRiwayat.id,
-                  totalBayarSetelahDiskon: editRiwayat.totalBayar,
-                })
-              }
-              notify(`✅ Pembayaran dicatat!\nDibayar: ${formatRupiah(nominal)} (${caraBayar})\nSisa sekarang: ${formatRupiah(sisaBaru)}`)
+              const sisaBaru = await catatPelunasan(editRiwayat, nominal, caraBayar)
+              notify(pesanPelunasan(nominal, caraBayar, sisaBaru))
               setEditId(null)
             } catch (err) {
               notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
@@ -1132,9 +1246,25 @@ function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkWA }) {
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(r.totalBayar || 0)}</b>
           <div style={{ fontSize: 12, color: '#666', whiteSpace: 'nowrap' }}>{ikonCaraBayar(r.caraBayar || 'Tunai')} {r.caraBayar || 'Tunai'}</div>
-          <span className="badge" style={{ background: lunas ? '#dcfce7' : '#fee2e2', color: lunas ? '#15803d' : '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap', marginTop: 2, display: 'inline-block' }}>
-            {lunas ? '✅ Lunas' : `⚠️ Sisa ${formatRupiah(r.sisaBayar)}`}
-          </span>
+          {lunas ? (
+            <span className="badge" style={{ background: '#dcfce7', color: '#15803d', fontWeight: 700, whiteSpace: 'nowrap', marginTop: 2, display: 'inline-block' }}>
+              ✅ Lunas
+            </span>
+          ) : (
+            // Belum lunas → tombol (bukan cuma label): langsung buka jendela pelunasan
+            <button
+              type="button"
+              onClick={onUbah}
+              title="Catat pelunasan"
+              style={{
+                display: 'block', marginTop: 4, marginLeft: 'auto', padding: '4px 10px', minHeight: 0, borderRadius: 8, cursor: 'pointer',
+                border: '1.5px solid #f97316', background: '#fff7ed', color: '#c2410c', fontWeight: 700, fontSize: 12, lineHeight: 1.3, textAlign: 'right',
+              }}
+            >
+              <span style={{ whiteSpace: 'nowrap' }}>⚠️ Sisa {formatRupiah(r.sisaBayar)}</span>
+              <span style={{ display: 'block', whiteSpace: 'nowrap' }}>💰 Lunasi ›</span>
+            </button>
+          )}
         </div>
       </div>
       <div
@@ -1217,16 +1347,31 @@ function SaranMekanikBox({ saranMekanik, onPilih }) {
   )
 }
 
+// Judul bagian yang bisa dilipat (dipakai di jendela Ubah Transaksi).
+function JudulLipat({ buka, onToggle, children }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={buka}
+      style={{
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginTop: 10,
+        padding: '10px 12px', minHeight: 44, border: '1px solid #e5e7eb', borderRadius: 10, cursor: 'pointer',
+        background: buka ? '#f8fafc' : 'white', color: '#1e293b', fontSize: 15, fontWeight: 700, textAlign: 'left',
+      }}
+    >
+      <span>{children}</span>
+      <span style={{ color: '#64748b', fontSize: 13 }}>{buka ? '▲ Tutup' : '▼ Buka'}</span>
+    </button>
+  )
+}
+
 function EditRiwayatModal({ data, pemilik, poinSudahMasuk, onClose, onSimpanPelanggan, onCatatPelunasan, onKlaimPoin }) {
   const [nama, setNama] = useState(data.namaPelanggan)
   const [plat, setPlat] = useState(data.platKendaraan)
   const [motor, setMotor] = useState(data.jenisMotor)
   const [hp, setHp] = useState(data.nomorHP || '')
   const [mekanik, setMekanik] = useState(data.namaMekanik || '')
-  const [nominal, setNominal] = useState(data.sisaBayar || 0)
-  // Cara bayar cuma bisa diganti selama transaksi BELUM LUNAS (dicatat bareng pelunasan) — yang sudah
-  // lunas dikunci, supaya cara bayar transaksi lama nggak bisa diubah diam-diam (mis. Tunai → QRIS).
-  const [caraBayar, setCaraBayar] = useState(data.caraBayar || 'Tunai')
   const [hpKlaim, setHpKlaim] = useState('')
   const [namaKlaim, setNamaKlaim] = useState('')
 
@@ -1234,10 +1379,24 @@ function EditRiwayatModal({ data, pemilik, poinSudahMasuk, onClose, onSimpanPela
   const umurHari = tglTransaksi ? Math.floor((new Date().setHours(0, 0, 0, 0) - tglTransaksi) / 86400000) : Infinity
   const tampilKlaim = pemilik && tanpaHP(data.nomorHP) && !poinSudahMasuk
   const bisaKlaim = umurHari <= BATAS_HARI_KLAIM_POIN
+  // Belum lunas → yang dibuka biasanya buat pelunasan, jadi Data Pelanggan dilipat.
+  // Sudah lunas → yang dibuka biasanya buat ubah data, jadi langsung terbuka.
+  const belumLunas = (data.sisaBayar || 0) > 0
+  const [bukaPelanggan, setBukaPelanggan] = useState(!belumLunas)
+  const [bukaKlaim, setBukaKlaim] = useState(false)
 
   return (
     <Modal title="✏️ Ubah Transaksi" onClose={onClose}>
-      <h4>Data Pelanggan</h4>
+      {/* Pelunasan paling sering dipakai → paling atas. Sudah lunas → cukup satu baris status. */}
+      {(data.sisaBayar || 0) <= 0 ? (
+        <p style={{ color: '#15803d', fontWeight: 700, marginTop: 0 }}>✅ Transaksi ini sudah LUNAS.</p>
+      ) : (
+        <FormPelunasan data={data} onCatat={onCatatPelunasan} />
+      )}
+
+      <JudulLipat buka={bukaPelanggan} onToggle={() => setBukaPelanggan((v) => !v)}>✏️ Data Pelanggan</JudulLipat>
+      {bukaPelanggan && (
+      <div style={{ paddingTop: 8 }}>
       <div className="field"><label>Nama Pelanggan</label><input value={nama} onChange={(e) => setNama(e.target.value)} /></div>
       <div className="field"><label>Nomor Plat</label><input value={plat} onChange={(e) => setPlat(e.target.value)} /></div>
       <div className="field"><label>Jenis Motor</label><input value={motor} onChange={(e) => setMotor(e.target.value)} /></div>
@@ -1254,12 +1413,13 @@ function EditRiwayatModal({ data, pemilik, poinSudahMasuk, onClose, onSimpanPela
       >
         💾 Simpan Data Pelanggan
       </button>
+      </div>
+      )}
 
       {tampilKlaim && (
         <>
-          <hr style={{ margin: '18px 0' }} />
-          <h4>🎁 Klaim Poin Susulan</h4>
-          {bisaKlaim ? (
+          <JudulLipat buka={bukaKlaim} onToggle={() => setBukaKlaim((v) => !v)}>🎁 Klaim Poin Susulan</JudulLipat>
+          {!bukaKlaim ? null : bisaKlaim ? (
             <>
               <p style={{ fontSize: 12, color: '#888' }}>
                 ⓘ Transaksi ini belum punya No. HP, jadi poinnya belum masuk. Isi No. HP pelanggan buat
@@ -1295,46 +1455,34 @@ function EditRiwayatModal({ data, pemilik, poinSudahMasuk, onClose, onSimpanPela
         </>
       )}
 
-      <hr style={{ margin: '18px 0' }} />
-
-      <h4>Catat Pelunasan</h4>
-      {(data.sisaBayar || 0) <= 0 ? (
-        <p style={{ color: 'green' }}>✅ Transaksi ini sudah LUNAS.</p>
-      ) : (
-        <>
-          <p>Sisa bayar saat ini: <strong>{formatRupiah(data.sisaBayar)}</strong></p>
-          <div className="field">
-            <label>Uang Pelunasan</label>
-            <input type="number" min="0" value={nominal} onChange={(e) => setNominal(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>💳 Cara Pembayaran</label>
-            <div className="row">
-              {CARA_BAYAR.map((c) => (
-                <label key={c} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input type="radio" name="caraBayarPelunasan" checked={caraBayar === c} onChange={() => setCaraBayar(c)} style={{ width: 'auto', minHeight: 'auto' }} />
-                  {ikonCaraBayar(c)} {c}
-                </label>
-              ))}
-            </div>
-            {caraBayar !== (data.caraBayar || 'Tunai') && (
-              <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>
-                ⓘ Cara bayar transaksi ini akan diganti dari {data.caraBayar || 'Tunai'} ke {caraBayar}.
-              </p>
-            )}
-          </div>
-          <button
-            className="btn btn-block btn-blue"
-            onClick={() => {
-              const n = parseInt(nominal, 10) || 0
-              if (n <= 0) return
-              onCatatPelunasan(n, caraBayar)
-            }}
-          >
-            💰 Catat Pelunasan
-          </button>
-        </>
-      )}
     </Modal>
+  )
+}
+
+// Bar tipis di atas menu bawah: total belanja selalu kelihatan + tombol turun ke 💳 Cara Pembayaran.
+// Sengaja BUKAN tombol simpan — simpan tetap di bawah setelah cara bayar & uang dibayarkan dicek.
+const DAFTAR_KERANJANG = { marginTop: 10, border: '1px solid #e5e7eb', borderRadius: 8, background: 'white' }
+const BARIS_KERANJANG = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderBottom: '1px solid #f0f0f0' }
+const TOMBOL_HAPUS_KECIL = { padding: '4px 10px', minHeight: 32, flexShrink: 0 }
+
+function BarBayar({ jumlah, total, onBayar }) {
+  return (
+    <div
+      style={{
+        position: 'fixed', left: 0, right: 0, zIndex: 14,
+        bottom: 'calc(56px + env(safe-area-inset-bottom))',
+        background: 'rgba(255,255,255,0.97)', borderTop: '1px solid #e5e7eb', boxShadow: '0 -2px 8px rgba(0,0,0,0.08)',
+      }}
+    >
+      <div style={{ maxWidth: 900, margin: '0 auto', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>🛒 {jumlah} item · Total bayar</div>
+          <b style={{ fontSize: 17, whiteSpace: 'nowrap' }}>{formatRupiah(total)}</b>
+        </div>
+        <button type="button" className="btn btn-sm" style={{ flexShrink: 0, background: '#2563eb' }} onClick={onBayar}>
+          💳 Bayar ↓
+        </button>
+      </div>
+    </div>
   )
 }

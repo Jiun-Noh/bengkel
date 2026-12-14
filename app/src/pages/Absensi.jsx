@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react'
 import { useStaffQuery } from '../hooks/useStaff'
 import { useAbsensiQuery, useAbsensiMutations } from '../hooks/useAbsensi'
 import { useUI } from '../contexts/UIContext'
+import { useAuth } from '../contexts/AuthContext'
 import { hitungJamKerja } from '../lib/format'
 import { JABATAN_OPTIONS as JABATAN_OPTIONS_DASAR } from '../lib/jabatanOptions'
 import Fab from '../components/common/Fab'
-import AksiPemilik from '../components/common/AksiPemilik'
+import PilihBulan, { bulanIniISO } from '../components/common/PilihBulan'
+import { GRID_KARTU, KARTU, TOMBOL_KARTU, BAR_NEMPEL } from '../components/common/gayaKartu'
 
 const JABATAN_OPTIONS = [{ value: '', label: '🗂️ Semua' }, ...JABATAN_OPTIONS_DASAR]
 
@@ -17,16 +19,13 @@ const STATUS_OPTIONS = [
 ]
 
 const STATUS_TAMPIL = {
-  Hadir: { teks: '✅ Hadir', warna: 'green' },
-  'Setengah Hari': { teks: '⛔ ½ Hari', warna: 'orange' },
-  Izin: { teks: '📝 Izin', warna: 'purple' },
-  'Tanpa Keterangan': { teks: '❌ TanpaKet', warna: 'red' },
+  Hadir: { teks: '✅ Hadir', bg: '#dcfce7', fg: '#15803d' },
+  'Setengah Hari': { teks: '⛔ ½ Hari', bg: '#ffedd5', fg: '#c2410c' },
+  Izin: { teks: '📝 Izin', bg: '#f3e8ff', fg: '#7e22ce' },
+  'Tanpa Keterangan': { teks: '❌ TanpaKet', bg: '#fee2e2', fg: '#b91c1c' },
 }
 
-function periodeIni() {
-  const s = new Date()
-  return s.getFullYear() + '-' + String(s.getMonth() + 1).padStart(2, '0')
-}
+const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
 
 function jamSekarangHHMM() {
   return new Date().toTimeString().substring(0, 5)
@@ -39,8 +38,11 @@ export default function AbsensiPage() {
   const { data: daftarAbsensi = [], isLoading } = useAbsensiQuery(true)
   const { simpanAbsensi, hapusAbsensi } = useAbsensiMutations()
   const { notify, confirm } = useUI()
+  const { profil } = useAuth()
+  const pemilik = profil?.peran === 'pemilik'
 
   const [mode, setMode] = useState('list') // 'list' | 'form'
+  const [bulanFilter, setBulanFilter] = useState(bulanIniISO) // 'YYYY-MM' — bulan yang ditampilkan di daftar
   const [tanggal, setTanggal] = useState(() => new Date().toISOString().split('T')[0])
   const [jamDatang, setJamDatang] = useState(jamSekarangHHMM)
   const [jamPulang, setJamPulang] = useState('')
@@ -184,11 +186,20 @@ export default function AbsensiPage() {
     }
   }
 
-  const bulanFilter = periodeIni()
   const dataBulanIni = useMemo(
-    () => daftarAbsensi.filter((x) => x.bulan === bulanFilter).sort((a, b) => b.tanggal.localeCompare(a.tanggal)),
+    () => daftarAbsensi.filter((x) => x.bulan === bulanFilter).sort((a, b) => b.tanggal.localeCompare(a.tanggal) || a.nama.localeCompare(b.nama)),
     [daftarAbsensi, bulanFilter],
   )
+  // Dikelompokkan per tanggal (terbaru dulu) → satu judul tanggal, di bawahnya satu baris per staf.
+  const perTanggal = useMemo(() => {
+    const grup = []
+    dataBulanIni.forEach((r) => {
+      const akhir = grup[grup.length - 1]
+      if (akhir && akhir.tanggal === r.tanggal) akhir.baris.push(r)
+      else grup.push({ tanggal: r.tanggal, baris: [r] })
+    })
+    return grup
+  }, [dataBulanIni])
 
   const rekapStaff = useMemo(() => hitungRekapPerStaff(dataBulanIni), [dataBulanIni])
   const [thn, bln] = bulanFilter.split('-')
@@ -301,114 +312,92 @@ export default function AbsensiPage() {
 
   return (
     <div>
-      <div className="card">
-        <h2>📋 Rekap Absensi {labelBulan}</h2>
-        <div className="table-wrap table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th className="tengah">Aksi</th>
-                <th>Tanggal</th>
-                <th>Datang</th>
-                <th>Pulang</th>
-                <th>Jam Kerja</th>
-                <th>Jabatan</th>
-                <th>Nama Staff</th>
-                <th>Status</th>
-                <th>Keterangan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={9} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    Memuat...
-                  </td>
-                </tr>
-              )}
-              {!isLoading && dataBulanIni.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="tengah" style={{ padding: 15, color: '#888' }}>
-                    📭 Belum ada data absensi bulan ini
-                  </td>
-                </tr>
-              )}
-              {dataBulanIni.map((r) => {
-                const st = STATUS_TAMPIL[r.status] || { teks: r.status, warna: '#333' }
-                return (
-                  <tr key={r.tanggal + '|' + r.nama}>
-                    <td className="tengah">
-                      <AksiPemilik>
-                        <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                          <button className="btn btn-blue btn-sm" onClick={() => mulaiEdit(r)}>
-                            ✏️
-                          </button>
-                          <button className="btn btn-red btn-sm" onClick={() => hapus(r)}>
-                            🗑️
-                          </button>
-                        </div>
-                      </AksiPemilik>
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{r.tanggal}</td>
-                    <td className="tengah" style={{ fontWeight: 700 }}>{r.jamDatang || '—'}</td>
-                    <td className="tengah" style={{ fontWeight: 700 }}>{r.jamPulang || '—'}</td>
-                    <td className="tengah" style={{ color: '#2563eb', fontWeight: 700 }}>{r.jamKerja || '—'}</td>
-                    <td className="tengah">{r.jabatan}</td>
-                    <td>{r.nama}</td>
-                    <td style={{ color: st.warna, fontWeight: 700 }}>{st.teks}</td>
-                    <td>{r.keterangan || '—'}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+      <div style={{ ...BAR_NEMPEL, display: 'flex', justifyContent: 'center' }}>
+        <PilihBulan bulan={bulanFilter} onChange={setBulanFilter} ringkas />
+      </div>
+
+      <div className="card" style={{ background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
+        <h3 style={{ marginTop: 0, color: '#166534' }}>📊 Ringkasan per Staff — {labelBulan}</h3>
+        {!isLoading && rekapStaff.length === 0 && <p style={{ color: '#666', margin: 0 }}>📭 Belum ada data absensi bulan ini</p>}
+        <div style={GRID_KARTU}>
+          {rekapStaff.map((r) => (
+            <div key={r.nama + '|' + r.jabatan} style={KARTU}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <b>{r.nama}</b> <span style={{ color: '#888', fontSize: 13 }}>· {r.jabatan}</span>
+                </span>
+                <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+                  <b>{r.totalHari} hari</b>
+                  <span style={{ color: '#2563eb', fontWeight: 700 }}> · {r.teksJam}</span>
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4, fontSize: 14, fontWeight: 700 }}>
+                <span style={{ color: '#15803d' }} title="Hadir">✅ {r.hadir}</span>
+                <span style={{ color: '#c2410c' }} title="Setengah hari">⛔ {r.setengah}</span>
+                <span style={{ color: '#7e22ce' }} title="Izin">📝 {r.izin}</span>
+                <span style={{ color: '#b91c1c' }} title="Tanpa keterangan">❌ {r.tanpaKet}</span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
-      <div className="card" style={{ background: '#e8f5e9', border: '1px solid #a5d6a7' }}>
-        <h4 style={{ color: '#2e7d32' }}>📊 Ringkasan Kehadiran Per Staff — {labelBulan}</h4>
-        <div className="table-wrap">
-          <table style={{ fontSize: 12 }}>
-            <thead>
-              <tr style={{ background: '#c8e6c9' }}>
-                <th className="tengah">No</th>
-                <th>Nama Staff</th>
-                <th className="tengah">Jabatan</th>
-                <th className="tengah">✅Hadir</th>
-                <th className="tengah">⛔½Hari</th>
-                <th className="tengah">📝Izin</th>
-                <th className="tengah">❌TanpaKet</th>
-                <th className="tengah">Total Hari</th>
-                <th className="tengah">Total Jam</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rekapStaff.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="tengah" style={{ padding: 10, color: '#666' }}>
-                    📭 Belum ada data absensi bulan ini
-                  </td>
-                </tr>
-              )}
-              {rekapStaff.map((r, i) => (
-                <tr key={r.nama + '|' + r.jabatan}>
-                  <td className="tengah">{i + 1}</td>
-                  <td>{r.nama}</td>
-                  <td className="tengah">{r.jabatan}</td>
-                  <td className="tengah" style={{ color: 'green', fontWeight: 700 }}>{r.hadir}</td>
-                  <td className="tengah" style={{ color: 'orange', fontWeight: 700 }}>{r.setengah}</td>
-                  <td className="tengah" style={{ color: 'purple', fontWeight: 700 }}>{r.izin}</td>
-                  <td className="tengah" style={{ color: 'red', fontWeight: 700 }}>{r.tanpaKet}</td>
-                  <td className="tengah" style={{ fontWeight: 700 }}>{r.totalHari}</td>
-                  <td className="tengah" style={{ color: '#2563eb', fontWeight: 700 }}>{r.teksJam}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>📋 Absensi Harian — {labelBulan}</h3>
+        {isLoading && <p style={{ color: '#888', textAlign: 'center' }}>Memuat...</p>}
+        {!isLoading && perTanggal.length === 0 && <p style={{ color: '#888', textAlign: 'center' }}>📭 Belum ada data absensi bulan ini</p>}
+        {perTanggal.map((g) => (
+          <div key={g.tanggal} style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#475569', padding: '4px 0', borderBottom: '2px solid #e5e7eb', marginBottom: 2 }}>
+              {labelTanggal(g.tanggal)}
+            </div>
+            {g.baris.map((r) => (
+              <BarisAbsensi key={r.tanggal + '|' + r.nama} r={r} pemilik={pemilik} onUbah={() => mulaiEdit(r)} onHapus={() => hapus(r)} />
+            ))}
+          </div>
+        ))}
       </div>
 
       <Fab onClick={bukaTambah} title="Input Absensi" />
+    </div>
+  )
+}
+
+// '2026-12-14' → 'Senin, 14 Desember'
+function labelTanggal(iso) {
+  const [y, m, d] = iso.split('-').map(Number)
+  const t = new Date(y, m - 1, d)
+  return `${NAMA_HARI[t.getDay()]}, ${d} ${NAMA_BULAN[m - 1]}`
+}
+
+function BarisAbsensi({ r, pemilik, onUbah, onHapus }) {
+  const st = STATUS_TAMPIL[r.status] || { teks: r.status, bg: '#f3f4f6', fg: '#333' }
+  const adaJam = r.jamDatang || r.jamPulang
+  return (
+    <div style={{ padding: '8px 0', borderBottom: '1px dashed #e5e7eb' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <b>{r.nama}</b> <span style={{ color: '#888', fontSize: 13 }}>· {r.jabatan}</span>
+        </span>
+        <span className="badge" style={{ background: st.bg, color: st.fg, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{st.teks}</span>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginTop: 2 }}>
+        <div style={{ fontSize: 13, color: '#555', minWidth: 0 }}>
+          {adaJam && (
+            <>
+              ⏰ <b>{r.jamDatang || '—'}</b> – <b>{r.jamPulang || '—'}</b>
+              {r.jamKerja && <span style={{ color: '#2563eb', fontWeight: 700 }}> · {r.jamKerja}</span>}
+            </>
+          )}
+          {r.keterangan && <div style={{ color: '#777', fontSize: 12, overflowWrap: 'anywhere' }}>📝 {r.keterangan}</div>}
+        </div>
+        {pemilik && (
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button className="btn btn-blue btn-sm" style={TOMBOL_KARTU} onClick={onUbah} title="Ubah">✏️</button>
+            <button className="btn btn-red btn-sm" style={TOMBOL_KARTU} onClick={onHapus} title="Hapus">🗑️</button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

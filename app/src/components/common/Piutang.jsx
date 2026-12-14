@@ -1,6 +1,9 @@
-// Piutang pelanggan (transaksi yang belum dibayar penuh): hitungan + popup daftar dengan tombol 💬 WA.
-// Dipakai di Laporan dan Dashboard (pemilik).
+// Piutang pelanggan (transaksi yang belum dibayar penuh): hitungan + popup daftar dengan tombol
+// 💬 WA (tagih) & 💰 Lunasi (catat pelunasan langsung dari sini). Dipakai di Laporan dan Dashboard (pemilik).
+import { useState } from 'react'
 import Modal from './Modal'
+import { FormPelunasan, useCatatPelunasan, pesanPelunasan } from './Pelunasan'
+import { useUI } from '../../contexts/UIContext'
 import { formatRupiah } from '../../lib/format'
 import { SHOP } from '../../lib/shopInfo'
 import { nomorWhatsApp } from '../../lib/whatsapp'
@@ -47,7 +50,7 @@ function linkTagihWA(r) {
   return `https://wa.me/${nomor}?text=${encodeURIComponent(pesan)}`
 }
 
-function BarisPiutang({ r }) {
+function BarisPiutang({ r, onLunasi }) {
   const wa = linkTagihWA(r)
   const dibayar = Math.max(0, (r.totalBayar || 0) - (r.sisaBayar || 0))
   return (
@@ -67,13 +70,16 @@ function BarisPiutang({ r }) {
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <b className="merah" style={{ whiteSpace: 'nowrap' }}>{formatRupiah(r.sisaBayar)}</b>
-          {wa && (
-            <div style={{ marginTop: 4 }}>
-              <a className="btn btn-sm" href={wa} target="_blank" rel="noreferrer" style={{ background: '#25d366', textDecoration: 'none' }}>
+          <div style={{ marginTop: 4, display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+            {wa && (
+              <a className="btn btn-sm" href={wa} target="_blank" rel="noreferrer" style={{ background: '#25d366', textDecoration: 'none' }} title="Tagih lewat WhatsApp">
                 💬 WA
               </a>
-            </div>
-          )}
+            )}
+            <button type="button" className="btn btn-sm btn-orange" onClick={() => onLunasi(r)} title="Catat pelunasan">
+              💰 Lunasi
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -81,14 +87,49 @@ function BarisPiutang({ r }) {
 }
 
 export function ModalBelumDibayar({ piutang, labelBulanIni, onClose }) {
+  const { notify } = useUI()
+  const catatPelunasan = useCatatPelunasan()
+  const [dilunasi, setDilunasi] = useState(null) // transaksi yang lagi dicatat pelunasannya
   const totalIni = piutang.bulanIni.reduce((s, r) => s + r.sisaBayar, 0)
+
+  // Jendela pelunasan menggantikan daftar sebentar; selesai/← Kembali → balik ke daftar.
+  if (dilunasi) {
+    const nama = (dilunasi.namaPelanggan || '').trim()
+    return (
+      <Modal title={`💰 Pelunasan${nama && nama !== '-' ? ' — ' + nama : ''}`} onClose={onClose}>
+        <button type="button" className="btn btn-sm btn-outline" style={{ marginBottom: 10 }} onClick={() => setDilunasi(null)}>
+          ← Kembali ke daftar
+        </button>
+        <p style={{ fontSize: 13, color: '#555', marginTop: 0 }}>
+          📅 {dilunasi.tgl}
+          {dilunasi.platKendaraan && dilunasi.platKendaraan !== '-' && <> · {dilunasi.platKendaraan}</>}
+          <br />
+          Total {formatRupiah(dilunasi.totalBayar)} · Dibayar {formatRupiah(Math.max(0, (dilunasi.totalBayar || 0) - (dilunasi.sisaBayar || 0)))}
+        </p>
+        <FormPelunasan
+          key={dilunasi.id}
+          data={dilunasi}
+          onCatat={async (nominal, caraBayar) => {
+            try {
+              const sisaBaru = await catatPelunasan(dilunasi, nominal, caraBayar)
+              notify(pesanPelunasan(nominal, caraBayar, sisaBaru))
+              setDilunasi(null)
+            } catch (err) {
+              notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
+            }
+          }}
+        />
+      </Modal>
+    )
+  }
+
   return (
     <Modal title={`⏳ Belum Dibayar — ${labelBulanIni}`} onClose={onClose}>
       {piutang.bulanIni.length === 0 ? (
         <p style={{ color: '#888', textAlign: 'center' }}>✅ Semua transaksi bulan ini sudah lunas</p>
       ) : (
         <>
-          {piutang.bulanIni.map((r) => <BarisPiutang key={r.id} r={r} />)}
+          {piutang.bulanIni.map((r) => <BarisPiutang key={r.id} r={r} onLunasi={setDilunasi} />)}
           <p style={{ fontWeight: 700, borderTop: '2px solid #ddd', paddingTop: 8 }}>
             Total sisa: {formatRupiah(totalIni)} ({piutang.bulanIni.length} transaksi)
           </p>
@@ -100,12 +141,12 @@ export function ModalBelumDibayar({ piutang, labelBulanIni, onClose }) {
           <h4 style={{ margin: '16px 0 4px', color: '#c2410c' }}>
             📅 Bulan lain yang belum lunas — {piutang.lain.length} transaksi · {formatRupiah(piutang.totalLain)}
           </h4>
-          {piutang.lain.map((r) => <BarisPiutang key={r.id} r={r} />)}
+          {piutang.lain.map((r) => <BarisPiutang key={r.id} r={r} onLunasi={setDilunasi} />)}
         </>
       )}
 
       <p style={{ fontSize: 12, color: '#888', marginTop: 12 }}>
-        ⓘ Pelunasan dicatat di 🛒 Transaksi → Riwayat Penjualan → ✏️ Ubah. Tombol 💬 WA membuka WhatsApp dengan pesan pengingat (bisa diedit dulu sebelum dikirim).
+        ⓘ 💰 Lunasi = catat pembayaran langsung dari sini. 💬 WA membuka WhatsApp dengan pesan pengingat (bisa diedit dulu sebelum dikirim).
       </p>
     </Modal>
   )

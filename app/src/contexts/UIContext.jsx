@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react'
+import { useKunciScroll } from '../components/common/Modal'
 
 const UIContext = createContext(null)
 
@@ -34,6 +35,7 @@ export function UIProvider({ children }) {
     <UIContext.Provider value={{ confirm, notify }}>
       {children}
 
+      {confirmState && <KunciScroll />}
       {confirmState && (
         <div className="modal-backdrop" onClick={() => handleConfirmResult(false)}>
           <div className="modal-box" style={{ maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
@@ -93,3 +95,10 @@ export function useUI() {
   if (!ctx) throw new Error('useUI harus dipakai di dalam UIProvider')
   return ctx
 }
+
+// Kunci scroll halaman selama dialog konfirmasi terbuka (sama seperti Modal).
+function KunciScroll() {
+  useKunciScroll()
+  return null
+}
+

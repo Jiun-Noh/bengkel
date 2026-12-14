@@ -7,7 +7,7 @@ import { kapitalNama } from '../lib/format'
 import { JABATAN_OPTIONS } from '../lib/jabatanOptions'
 import { cetakSuratStaff } from '../lib/cetakSurat'
 import Fab from '../components/common/Fab'
-import AksiPemilik from '../components/common/AksiPemilik'
+import { GRID_KARTU, KARTU, TOMBOL_KARTU } from '../components/common/gayaKartu'
 
 const FORM_KOSONG = {
   nama: '',
@@ -31,6 +31,7 @@ export default function StaffPage() {
   const { simpanStaff, hapusStaff } = useStaffMutations()
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
+  const pemilik = profil?.peran === 'pemilik'
 
   const [mode, setMode] = useState('list') // 'list' | 'form'
   const [editingKode, setEditingKode] = useState(null)
@@ -360,67 +361,45 @@ export default function StaffPage() {
       <div className="card">
         <h2>📋 Daftar Staff</h2>
         <input placeholder="🔍 Cari Kode / Nama Staff..." value={cari} onChange={(e) => setCari(e.target.value)} />
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th className="tengah">Aksi</th>
-                <th className="tengah">No</th>
-                <th>Kode</th>
-                <th>Nama</th>
-                <th>Jabatan</th>
-                <th className="tengah">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={6} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    Memuat...
-                  </td>
-                </tr>
+        <div style={{ ...GRID_KARTU, marginTop: 10 }}>
+          {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
+          {!isLoading && hasil.length === 0 && (
+            <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>{staffList.length === 0 ? '📭 Belum ada staff' : '🔍 Tidak ada yang cocok'}</p>
+          )}
+          {hasil.map((s) => (
+            <div key={s.kode} style={{ ...KARTU, background: s.aktif ? 'white' : '#f9fafb' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                <b style={{ minWidth: 0, overflowWrap: 'anywhere', color: s.aktif ? undefined : '#9ca3af' }}>{s.nama}</b>
+                <span
+                  className="badge"
+                  style={{ background: s.aktif ? '#dcfce7' : '#f3f4f6', color: s.aktif ? '#15803d' : '#6b7280', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
+                >
+                  {s.aktif ? '✅ Aktif' : '🚫 Nonaktif'}
+                </span>
+              </div>
+              <div style={{ fontSize: 13, color: '#666', marginTop: 2 }}>
+                {s.kode} · {s.jabatan}
+              </div>
+              {pemilik && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
+                  <button
+                    className="btn btn-blue btn-sm"
+                    style={TOMBOL_KARTU}
+                    onClick={() => cetakSuratStaff(s, daftarAbsensi)}
+                    title={s.jabatan === 'Magang' ? 'Cetak Surat Keterangan Magang' : 'Cetak Surat Pengalaman Kerja'}
+                  >
+                    🖨️
+                  </button>
+                  <button className="btn btn-orange btn-sm" style={TOMBOL_KARTU} onClick={() => mulaiEdit(s)} title="Ubah">✏️</button>
+                  <button className="btn btn-red btn-sm" style={TOMBOL_KARTU} onClick={() => hapus(s.kode)} title="Hapus">🗑️</button>
+                </div>
               )}
-              {!isLoading && hasil.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="tengah" style={{ padding: 12, color: '#888' }}>
-                    📭 Belum ada staff
-                  </td>
-                </tr>
-              )}
-              {hasil.map((s, i) => (
-                <tr key={s.kode}>
-                  <td className="tengah">
-                    <AksiPemilik>
-                      <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                        <button
-                          className="btn btn-blue btn-sm"
-                          onClick={() => cetakSuratStaff(s, daftarAbsensi)}
-                          title={s.jabatan === 'Magang' ? 'Cetak Surat Keterangan Magang' : 'Cetak Surat Pengalaman Kerja'}
-                        >
-                          🖨️
-                        </button>
-                        <button className="btn btn-orange btn-sm" onClick={() => mulaiEdit(s)}>
-                          ✏️
-                        </button>
-                        <button className="btn btn-red btn-sm" onClick={() => hapus(s.kode)}>
-                          🗑️
-                        </button>
-                      </div>
-                    </AksiPemilik>
-                  </td>
-                  <td className="tengah">{i + 1}</td>
-                  <td>{s.kode}</td>
-                  <td>{s.nama}</td>
-                  <td>{s.jabatan}</td>
-                  <td className="tengah">{s.aktif ? '✅ Aktif' : '🚫 Nonaktif'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            </div>
+          ))}
         </div>
       </div>
 
-      {profil?.peran === 'pemilik' && <Fab onClick={bukaTambah} title="Tambah Staff" />}
+      {pemilik && <Fab onClick={bukaTambah} title="Tambah Staff" />}
     </div>
   )
 }

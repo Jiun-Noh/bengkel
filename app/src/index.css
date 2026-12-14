@@ -408,6 +408,7 @@ th {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
+  overscroll-behavior: contain; /* scroll di popup nggak "tembus" ke halaman di belakang */
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -425,7 +426,10 @@ th {
   width: 100%;
   max-width: 480px;
   max-height: 88vh;
+  max-height: 88dvh; /* HP: tinggi layar yang benar-benar kelihatan (tanpa bar alamat) */
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   border-radius: 16px 16px 0 0;
   padding: 20px;
 }

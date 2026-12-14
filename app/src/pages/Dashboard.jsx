@@ -116,7 +116,7 @@ export default function Dashboard({ onNavigate }) {
             warna="#c2410c"
             label="⏳ Belum Dibayar"
             nilai={formatRupiah(piutang.totalSemua)}
-            sub={piutang.jumlahSemua > 0 ? `${piutang.jumlahSemua} transaksi · ketuk buat tagih` : 'semua lunas ✅'}
+            sub={piutang.jumlahSemua > 0 ? `${piutang.jumlahSemua} transaksi · ketuk buat tagih / lunasi` : 'semua lunas ✅'}
             onClick={() => setBukaPiutang(true)}
           />
         ) : (
@@ -132,7 +132,7 @@ export default function Dashboard({ onNavigate }) {
       {pemilik && pesanan.jumlah > 0 && (
         <button
           type="button"
-          onClick={() => onNavigate?.('stok', 'pembelian')}
+          onClick={() => onNavigate?.('stok', 'pembelian-riwayat')}
           style={{
             display: 'block', width: '100%', textAlign: 'left', margin: '0 0 12px', padding: '10px 12px',
             background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 8, color: '#6d28d9', fontSize: 13, cursor: 'pointer',
