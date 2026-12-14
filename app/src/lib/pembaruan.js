@@ -7,6 +7,21 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-14',
+    tanggal: '14 Desember 2026',
+    item: [
+      { teks: '📝 Transaksi yang belum selesai nggak hilang lagi: pindah tab atau tutup aplikasi, isian & keranjang tetap tersimpan di HP ini. Mau mulai dari kosong → tekan 🗑️ Mulai baru.' },
+      { teks: '⚡ Tambah barang lebih cepat: 5 barang paling laku muncul sebagai tombol — sekali ketuk langsung masuk keranjang. Di keranjang tinggal tekan − / ＋ buat ubah jumlah. Di kolom cari, tekan Enter buat ambil hasil pertama.' },
+      { teks: '🧾 Riwayat Penjualan sekarang berbentuk kartu (lebih enak dibaca di HP), lengkap dengan status ✅ Lunas / ⚠️ Sisa.' },
+      { teks: '💬 Nota bisa dikirim lewat WhatsApp: tombol 💬 di tiap transaksi, atau langsung setelah tekan Selesai & Simpan.' },
+      { teks: '🔔 Beranda: "Waktunya Ganti Oli" — pelanggan yang terakhir ganti oli 60–150 hari lalu. Ketuk 💬 WA buat kirim pengingat.' },
+      { teks: '🔥 Paling Laku sekarang ada sisa stok tiap barang, dan bisa dibuka sampai 20 barang (▼ Lihat).' },
+      { teks: '🚨 Perlu Restock: barang paling laku yang stoknya sudah habis sekarang selalu di urutan paling atas.' },
+      { teks: '📂 Laporan dipecah jadi tab: Ringkasan · Pengeluaran · Hutang · Gaji · Bagi Hasil. Tiap buka Laporan mulai dari Ringkasan.', untuk: 'pemilik' },
+      { teks: '📱 Tampilan lebih lega: judul besar di atas tiap halaman dihapus, dan pindah tab selalu mulai dari paling atas (ketuk tab yang sama lagi → balik ke atas).' },
+    ],
+  },
+  {
     versi: '2026-12-08',
     tanggal: '8 Desember 2026',
     item: [

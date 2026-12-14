@@ -357,8 +357,6 @@ export default function StaffPage() {
 
   return (
     <div>
-      <h1>👤 Manajemen Data Staff</h1>
-
       <div className="card">
         <h2>📋 Daftar Staff</h2>
         <input placeholder="🔍 Cari Kode / Nama Staff..." value={cari} onChange={(e) => setCari(e.target.value)} />

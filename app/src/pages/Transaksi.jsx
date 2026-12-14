@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useBarangQuery, useBarangMutations } from '../hooks/useBarang'
 import { useJasaQuery } from '../hooks/useJasa'
 import { useRiwayatQuery, useRiwayatMutations } from '../hooks/useRiwayat'
@@ -8,6 +8,7 @@ import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
 import { cetakNota } from '../lib/cetakNota'
+import { linkWhatsApp, teksNotaWA } from '../lib/whatsapp'
 import Modal from '../components/common/Modal'
 import AksiPemilik from '../components/common/AksiPemilik'
 import FilterPeriode from '../components/common/FilterPeriode'
@@ -42,7 +43,29 @@ function tanpaHP(hp) {
 // & cuma buat transaksi yang umurnya ≤ batas ini, biar nggak bisa dipakai numpuk poin dari transaksi lama.
 const BATAS_HARI_KLAIM_POIN = 7
 
+const JUMLAH_BARANG_CEPAT = 5 // tombol barang paling laku di bagian Barang
+
 const MAX_PERSEN_MEKANIK = 40 // total % bagi hasil semua mekanik di satu transaksi, disepakati dengan pemilik
+
+// Transaksi yang lagi diisi disimpan sementara di HP ini, supaya nggak hilang kalau pindah tab
+// (mis. cek stok di Katalog) atau halaman ke-refresh. Dihapus begitu transaksi disimpan / dikosongkan.
+const KUNCI_DRAFT = 'bengkel.draftTransaksi'
+function bacaDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KUNCI_DRAFT) || 'null')
+    return d && typeof d === 'object' ? d : null
+  } catch {
+    return null
+  }
+}
+function draftKosong(d) {
+  if (!d) return true
+  const f = d.form || {}
+  return (
+    !(d.keranjang || []).length && !(d.keranjangJasa || []).length && !(d.keranjangMekanik || []).length &&
+    !f.namaPelanggan && !f.nomorHP && !f.platKendaraan && !f.jenisMotor
+  )
+}
 
 function ambilTanggalDariTeks(tgl) {
   if (!tgl) return null
@@ -74,27 +97,43 @@ export default function TransaksiPage() {
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
 
-  const [form, setForm] = useState(FORM_KOSONG)
-  const [keranjang, setKeranjang] = useState([])
+  const [draftAwal] = useState(() => {
+    const d = bacaDraft()
+    return draftKosong(d) ? null : d
+  })
+  const [form, setForm] = useState(() => ({ ...FORM_KOSONG, ...(draftAwal?.form || {}) }))
+  const [keranjang, setKeranjang] = useState(() => draftAwal?.keranjang || [])
   const [kodeJual, setKodeJual] = useState('')
-  const [jumlahJual, setJumlahJual] = useState('')
-  const [keranjangJasa, setKeranjangJasa] = useState([])
+  const [keranjangJasa, setKeranjangJasa] = useState(() => draftAwal?.keranjangJasa || [])
   const [jasaCari, setJasaCari] = useState('')
   const [jasaHargaInput, setJasaHargaInput] = useState('')
-  const [keranjangMekanik, setKeranjangMekanik] = useState([])
+  const [keranjangMekanik, setKeranjangMekanik] = useState(() => draftAwal?.keranjangMekanik || [])
   const [mekanikCari, setMekanikCari] = useState('')
-  const [poinDigunakan, setPoinDigunakan] = useState('')
+  const [poinDigunakan, setPoinDigunakan] = useState(() => draftAwal?.poinDigunakan || '')
+  const [infoDraft, setInfoDraft] = useState(() => (draftAwal ? draftAwal.disimpan || true : null)) // banner "dipulihkan"
+
+  // Simpan draft tiap ada perubahan; draft kosong → hapus.
+  useEffect(() => {
+    const d = { form, keranjang, keranjangJasa, keranjangMekanik, poinDigunakan }
+    try {
+      if (draftKosong(d)) localStorage.removeItem(KUNCI_DRAFT)
+      else localStorage.setItem(KUNCI_DRAFT, JSON.stringify({ ...d, disimpan: waktuSekarang() }))
+    } catch {
+      // private mode / penyimpanan penuh — draft cuma nggak tersimpan, transaksi tetap jalan
+    }
+  }, [form, keranjang, keranjangJasa, keranjangMekanik, poinDigunakan])
   const [saranAktif, setSaranAktif] = useState(null) // 'nama' | 'plat' | null
   const [saranBarangAktif, setSaranBarangAktif] = useState(false)
   const [saranJasaAktif, setSaranJasaAktif] = useState(false)
   const [saranMekanikAktif, setSaranMekanikAktif] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
   const [cari, setCari] = useState('')
   const [filterDari, setFilterDari] = useState(awalBulanIniISO())
   const [filterSampai, setFilterSampai] = useState(hariIniISO())
-  const [detailIdx, setDetailIdx] = useState(null)
-  const [editIdx, setEditIdx] = useState(null)
+  const [detailId, setDetailId] = useState(null)
+  const [editId, setEditId] = useState(null)
 
   const mekanikAktif = staffList.filter((s) => s.aktif && s.jabatan === 'Mekanik')
 
@@ -109,8 +148,6 @@ export default function TransaksiPage() {
   const totalPersenMekanik = Math.round(keranjangMekanik.reduce((s, m) => s + (parseFloat(m.persen) || 0), 0) * 100) / 100
   const melebihiBatasMekanik = totalPersenMekanik > MAX_PERSEN_MEKANIK + 0.01
   const bolehUbahPersenMekanik = profil?.peran === 'pemilik'
-
-  const barangUntukKode = barang.find((b) => b.kode === kodeJual.toUpperCase())
 
   const totalBrgCart = keranjang.reduce((s, i) => s + i.subtotal, 0)
   const totalJasaCart = keranjangJasa.reduce((s, j) => s + (j.harga || 0), 0)
@@ -160,8 +197,33 @@ export default function TransaksiPage() {
     return barang.filter((b) => b.kode.toUpperCase().includes(kata) || b.nama.toUpperCase().includes(kata)).slice(0, 8)
   }, [saranBarangAktif, kodeJual, barang])
 
+  // Barang paling laku 30 hari terakhir → tombol cepat di atas kolom cari barang.
+  const barangCepat = useMemo(() => {
+    const batas = new Date()
+    batas.setHours(0, 0, 0, 0)
+    batas.setDate(batas.getDate() - 29)
+    const kodeDariNama = Object.fromEntries(barang.map((b) => [b.nama, b.kode]))
+    const qty = {}
+    riwayat.forEach((r) => {
+      const t = ambilTanggalDariTeks(r.tgl)
+      if (!t || t < batas) return
+      ;(r.items || []).forEach((it) => {
+        const k = it.kode || kodeDariNama[it.nama]
+        if (k) qty[k] = (qty[k] || 0) + (Number(it.jumlah) || 0)
+      })
+    })
+    const perKode = Object.fromEntries(barang.map((b) => [b.kode, b]))
+    return Object.entries(qty)
+      .filter(([k, n]) => n > 0 && perKode[k])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, JUMLAH_BARANG_CEPAT)
+      .map(([k]) => perKode[k])
+  }, [riwayat, barang])
+
+  // Ketuk barang (dari saran / tombol cepat) → langsung masuk keranjang ×1. Sudah ada → +1.
   function pilihBarang(b) {
-    setKodeJual(b.kode)
+    tambahBarang(b, 1)
+    setKodeJual('')
     setSaranBarangAktif(false)
   }
 
@@ -255,20 +317,26 @@ export default function TransaksiPage() {
     setKeranjangMekanik((prev) => prev.map((m) => (m.nama === nama ? { ...m, persen } : m)))
   }
 
-  function tambahKeKeranjang() {
-    const kode = kodeJual.trim().toUpperCase()
-    const jumlah = parseInt(jumlahJual, 10) || 0
-    const b = barang.find((x) => x.kode === kode)
-    if (!kode) { notify('⚠️ Masukkan Kode Barang!', 'error'); return }
-    if (!b) { notify('⚠️ Barang tidak ditemukan!', 'error'); return }
-    if (jumlah < 1) { notify('⚠️ Jumlah minimal 1!', 'error'); return }
-    if (jumlah > (b.stok || 0)) { notify(`⚠️ Stok tidak cukup! Sisa: ${b.stok || 0} ${b.satuan}`, 'error'); return }
+  // Tambah `jumlah` (boleh minus) barang b ke keranjang, dicek ke stok. Jumlah jadi 0 → dihapus.
+  function tambahBarang(b, jumlah) {
+    const sekarang = keranjang.find((x) => x.kode === b.kode)?.jumlah || 0
+    const baru = sekarang + jumlah
+    const stok = barang.find((x) => x.kode === b.kode)?.stok ?? b.stok ?? 0
+    if (jumlah > 0 && baru > stok) {
+      notify(`⚠️ Stok ${b.nama} nggak cukup! Sisa: ${stok} ${b.satuan || 'PCS'}`, 'error')
+      return
+    }
+    setJumlahBarang(b, baru)
+  }
 
+  function setJumlahBarang(b, jumlah) {
     setKeranjang((prev) => {
-      const idx = prev.findIndex((x) => x.kode === kode)
+      const idx = prev.findIndex((x) => x.kode === b.kode)
+      if (jumlah <= 0) return idx >= 0 ? prev.filter((_, i) => i !== idx) : prev
       if (idx >= 0) {
+        const it = prev[idx]
         const baru = [...prev]
-        baru[idx] = { ...baru[idx], jumlah: baru[idx].jumlah + jumlah, subtotal: (baru[idx].jumlah + jumlah) * baru[idx].hargaJual }
+        baru[idx] = { ...it, jumlah, subtotal: jumlah * it.hargaJual, laba: jumlah * (it.hargaJual - it.hargaPokok) }
         return baru
       }
       return [
@@ -285,25 +353,42 @@ export default function TransaksiPage() {
         },
       ]
     })
-    setKodeJual('')
-    setJumlahJual('')
   }
 
-  function hapusDariKeranjang(idx) {
-    setKeranjang((prev) => prev.filter((_, i) => i !== idx))
+  // Ketik jumlah langsung di keranjang (mis. 12 botol oli) — dipakai waktu kolomnya selesai diisi.
+  function ketikJumlahBarang(item, teks) {
+    const n = parseInt(teks, 10)
+    if (!(n >= 1)) return // kosong / 0 → tetap jumlah lama (hapus pakai 🗑️)
+    const stok = barang.find((x) => x.kode === item.kode)?.stok ?? 0
+    if (n > stok) {
+      notify(`⚠️ Stok ${item.nama} nggak cukup! Sisa: ${stok} ${item.satuan}`, 'error')
+      setJumlahBarang(item, Math.max(1, stok))
+      return
+    }
+    setJumlahBarang(item, n)
+  }
+
+  // Enter di kolom cari: kode persis / satu-satunya hasil → langsung masuk keranjang.
+  function enterCariBarang() {
+    const kata = kodeJual.trim().toUpperCase()
+    if (!kata) return
+    const persis = barang.find((b) => b.kode.toUpperCase() === kata)
+    const hasil = persis ? [persis] : barang.filter((b) => b.kode.toUpperCase().includes(kata) || b.nama.toUpperCase().includes(kata))
+    if (hasil.length === 1) pilihBarang(hasil[0])
+    else if (hasil.length === 0) notify('⚠️ Barang tidak ditemukan!', 'error')
   }
 
   function resetSemua() {
     setForm(FORM_KOSONG)
     setKeranjang([])
     setKodeJual('')
-    setJumlahJual('')
     setKeranjangJasa([])
     setJasaCari('')
     setJasaHargaInput('')
     setKeranjangMekanik([])
     setMekanikCari('')
     setPoinDigunakan('')
+    setInfoDraft(null)
   }
 
   async function selesaikanTransaksi() {
@@ -376,6 +461,7 @@ export default function TransaksiPage() {
         nomorHPBersih === '-'
           ? ''
           : `\n\n🎁 Poin digunakan: ${poinDigunakanNum}\n🎁 Poin didapat: ${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}`
+      setBaruDisimpan(hasilRiwayat)
       notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
       resetSemua()
     } catch (err) {
@@ -466,15 +552,41 @@ export default function TransaksiPage() {
     }
   }
 
-  const detailRiwayat = detailIdx != null ? dataTampil[detailIdx] : null
-  const editRiwayat = editIdx != null ? dataTampil[editIdx] : null
+  // Pakai id (bukan urutan baris) — urutan bisa bergeser kalau ada transaksi baru masuk dari HP lain.
+  const detailRiwayat = detailId != null ? riwayat.find((r) => r.id === detailId) || null : null
+  const editRiwayat = editId != null ? riwayat.find((r) => r.id === editId) || null : null
 
   return (
     <div>
-      <h1>🛒 Manajemen Transaksi &amp; Penjualan</h1>
-
       <div className="card">
         <h2>🛒 Input Transaksi Baru</h2>
+        {baruDisimpan && (() => {
+          const saldo = hitungSaldoPoin(poinLedger, baruDisimpan.nomorHP, hariIniISO())
+          const wa = linkWhatsApp(baruDisimpan.nomorHP, teksNotaWA(baruDisimpan, saldo))
+          return (
+            <div style={{ margin: '0 0 12px', padding: '8px 10px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ flex: '1 1 180px' }}>
+                ✅ Tersimpan: <b>{isPelangganUmum(baruDisimpan.namaPelanggan) ? 'Umum' : baruDisimpan.namaPelanggan}</b> · {formatRupiah(baruDisimpan.totalBayar || 0)}
+              </span>
+              <button type="button" className="btn btn-blue btn-sm" onClick={() => cetakNota(baruDisimpan, saldo, profil?.nama)}>🖨️ Cetak</button>
+              {wa && (
+                <a className="btn btn-sm" href={wa} target="_blank" rel="noreferrer" style={{ background: '#25d366', textDecoration: 'none' }}>
+                  💬 Nota WA
+                </a>
+              )}
+              <button type="button" className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => setBaruDisimpan(null)} aria-label="Tutup">✕</button>
+            </div>
+          )
+        })()}
+        {infoDraft && (
+          <div style={{ margin: '0 0 12px', padding: '8px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 8, fontSize: 13, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ flex: '1 1 200px' }}>
+              📝 Transaksi yang belum selesai dilanjutkan{typeof infoDraft === 'string' ? ` (terakhir diisi ${infoDraft})` : ''}.
+            </span>
+            <button type="button" className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => setInfoDraft(null)}>OK</button>
+            <button type="button" className="btn btn-sm btn-orange" onClick={resetSemua}>🗑️ Mulai baru</button>
+          </div>
+        )}
 
         <h3 style={{ fontSize: 15 }}>👤 Data Pelanggan</h3>
         <div className="field" style={{ position: 'relative' }}>
@@ -563,7 +675,7 @@ export default function TransaksiPage() {
             />
           </div>
         </div>
-        <button className="btn" type="button" onClick={tambahJasaKeKeranjang}>➕ Tambah Jasa</button>
+        <button className="btn" type="button" style={{ marginTop: 8 }} onClick={tambahJasaKeKeranjang}>➕ Tambah Jasa</button>
 
         {keranjangJasa.length > 0 && (
           <div className="table-wrap" style={{ marginTop: 10 }}>
@@ -650,53 +762,63 @@ export default function TransaksiPage() {
         )}
 
         <h3 style={{ fontSize: 15, marginTop: 15 }}>📦 Barang</h3>
-        <div className="row">
-          <div style={{ flex: '2 1 160px', position: 'relative' }}>
-            <input
-              placeholder="🔍 Cari Kode / Nama Barang..."
-              value={kodeJual}
-              onChange={(e) => { setKodeJual(e.target.value.toUpperCase()); setSaranBarangAktif(true) }}
-              onFocus={() => setSaranBarangAktif(true)}
-              onBlur={() => setTimeout(() => setSaranBarangAktif(false), 150)}
-            />
-            {saranBarangAktif && saranBarang.length > 0 && <SaranBarangBox saranBarang={saranBarang} onPilih={pilihBarang} />}
+        {barangCepat.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {barangCepat.map((b) => {
+              const habis = (b.stok || 0) <= 0
+              const diKeranjang = keranjang.find((x) => x.kode === b.kode)?.jumlah || 0
+              return (
+                <button
+                  key={b.kode}
+                  type="button"
+                  disabled={habis}
+                  onClick={() => pilihBarang(b)}
+                  title={habis ? 'Stok habis' : `Stok ${b.stok}`}
+                  style={{
+                    border: '1px solid ' + (diKeranjang ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
+                    background: habis ? '#f3f4f6' : diKeranjang ? '#dbeafe' : 'white', color: habis ? '#aaa' : '#1e293b',
+                    fontSize: 13, cursor: habis ? 'not-allowed' : 'pointer', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {habis ? '❌' : '＋'} {b.nama}{diKeranjang ? ` (${diKeranjang})` : ''}
+                </button>
+              )
+            })}
           </div>
-          <div style={{ flex: '1 1 100px', fontSize: 12, padding: '10px 4px', background: '#f0f8ff', borderRadius: 6 }}>
-            {kodeJual.length >= 2 ? (barangUntukKode ? `✅ ${barangUntukKode.nama}` : '⚠️ Tidak ditemukan') : ''}
-          </div>
-          <div style={{ flex: '1 1 90px' }}>
-            <input type="number" min="1" placeholder="Jumlah" value={jumlahJual} onChange={(e) => setJumlahJual(e.target.value)} />
-          </div>
+        )}
+        <div style={{ position: 'relative' }}>
+          <input
+            placeholder="🔍 Cari Kode / Nama Barang… (ketuk buat tambah)"
+            value={kodeJual}
+            onChange={(e) => { setKodeJual(e.target.value.toUpperCase()); setSaranBarangAktif(true) }}
+            onFocus={() => setSaranBarangAktif(true)}
+            onBlur={() => setTimeout(() => setSaranBarangAktif(false), 150)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enterCariBarang() } }}
+            enterKeyHint="done"
+            autoComplete="off"
+          />
+          {saranBarangAktif && saranBarang.length > 0 && <SaranBarangBox saranBarang={saranBarang} onPilih={pilihBarang} keranjang={keranjang} />}
         </div>
-        <button className="btn" type="button" onClick={tambahKeKeranjang}>➕ Tambah ke Keranjang</button>
 
-        <h3 style={{ fontSize: 15, marginTop: 15 }}>📋 Uraian Barang</h3>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Nama Barang</th>
-                <th className="tengah">Jumlah</th>
-                <th className="angka">Harga Jual</th>
-                <th className="angka">Subtotal</th>
-                <th className="tengah">Hapus</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keranjang.map((item, i) => (
-                <tr key={item.kode}>
-                  <td>{item.nama}</td>
-                  <td className="tengah">{item.jumlah} {item.satuan}</td>
-                  <td className="angka">{formatRupiah(item.hargaJual)}</td>
-                  <td className="angka">{formatRupiah(item.subtotal)}</td>
-                  <td className="tengah">
-                    <button className="btn btn-red btn-sm" onClick={() => hapusDariKeranjang(i)}>X</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {keranjang.length > 0 && (
+          <div style={{ marginTop: 10, border: '1px solid #e5e7eb', borderRadius: 8, background: 'white' }}>
+            {keranjang.map((item) => (
+              <div key={item.kode} style={{ padding: '8px 10px', borderBottom: '1px solid #f0f0f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere', fontWeight: 600 }}>{item.nama}</span>
+                  <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(item.subtotal)}</b>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                  <button type="button" className="btn btn-sm" style={TOMBOL_QTY} onClick={() => tambahBarang(item, -1)} aria-label="Kurangi">−</button>
+                  <InputJumlah nilai={item.jumlah} onSelesai={(teks) => ketikJumlahBarang(item, teks)} />
+                  <button type="button" className="btn btn-sm" style={TOMBOL_QTY} onClick={() => tambahBarang(item, 1)} aria-label="Tambah">＋</button>
+                  <small style={{ color: '#888', flex: 1 }}>{item.satuan} × {formatRupiah(item.hargaJual)}</small>
+                  <button type="button" className="btn btn-red btn-sm" style={{ padding: '4px 10px' }} onClick={() => setJumlahBarang(item, 0)} aria-label="Hapus">🗑️</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div style={{ marginTop: 12, padding: 10, background: '#f9f9f9', borderRadius: 6 }}>
           <p><strong>Total Barang:</strong> {formatRupiah(totalBrgCart)}</p>
@@ -793,81 +915,30 @@ export default function TransaksiPage() {
           )}
         </div>
 
-        <div className="table-wrap table-scroll">
-          <table style={{ minWidth: 900 }}>
-            <thead>
-              <tr>
-                <th>Tanggal &amp; Waktu</th>
-                <th>Pelanggan &amp; Plat</th>
-                <th>Uraian</th>
-                <th>Mekanik</th>
-                <th className="angka">Total Bayar</th>
-                <th>Pembayaran</th>
-                <th>Status</th>
-                <th className="tengah">Detail</th>
-                <th className="tengah">Ubah</th>
-                <th className="tengah">Cetak</th>
-                <th className="tengah">Hapus</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr><td colSpan={11} className="tengah" style={{ padding: 12, color: '#888' }}>Memuat...</td></tr>
-              )}
-              {!isLoading && dataTampil.length === 0 && (
-                <tr><td colSpan={11} className="tengah" style={{ padding: 12, color: '#888' }}>{cari.trim() ? '🔍 Tidak ada transaksi yang cocok (semua periode)' : '📭 Belum ada transaksi'}</td></tr>
-              )}
-              {dataTampil.map((r, i) => {
-                const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'
-                const lunas = (r.sisaBayar || 0) <= 0
-                return (
-                  <tr key={r.id}>
-                    <td>{r.tgl}</td>
-                    <td>{r.namaPelanggan}<br /><small>{r.platKendaraan}{r.nomorHP && r.nomorHP !== '-' ? <><br />📱 {r.nomorHP}</> : null}</small></td>
-                    <td
-                      title={uraian}
-                      onClick={() => setDetailIdx(i)}
-                      style={{
-                        maxWidth: 220,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        cursor: 'pointer',
-                        textDecoration: 'underline dotted',
-                        textUnderlineOffset: 3,
-                      }}
-                    >
-                      {uraian}
-                    </td>
-                    <td>{r.namaMekanik || '-'}</td>
-                    <td className="angka">{formatRupiah(r.totalBayar || 0)}</td>
-                    <td>{r.caraBayar || 'Tunai'}{(r.uangdibayarkan || 0) > 0 && <><br /><small>{formatRupiah(r.uangdibayarkan)}</small></>}</td>
-                    <td style={{ color: lunas ? 'green' : 'red', fontWeight: 700 }}>
-                      {lunas ? '✅ Lunas' : '⚠️ Belum Lunas'}
-                      {(r.sisaBayar || 0) > 0 && <><br /><small>Sisa: {formatRupiah(r.sisaBayar)}</small></>}
-                    </td>
-                    <td className="tengah"><button className="btn btn-blue btn-sm" onClick={() => setDetailIdx(i)}>📋</button></td>
-                    <td className="tengah"><button className="btn btn-orange btn-sm" onClick={() => setEditIdx(i)}>✏️</button></td>
-                    <td className="tengah">
-                      <button
-                        className="btn btn-blue btn-sm"
-                        onClick={() =>
-                          cetakNota(
-                            r,
-                            r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined,
-                            profil?.nama,
-                          )
-                        }
-                      >
-                        🖨️
-                      </button>
-                    </td>
-                    <td className="tengah"><AksiPemilik><button className="btn btn-red btn-sm" onClick={() => hapus(r)}>🗑️</button></AksiPemilik></td>
-                  </tr>
+        <div className="table-scroll">
+          {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
+          {!isLoading && dataTampil.length === 0 && (
+            <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
+              {cari.trim() ? '🔍 Tidak ada transaksi yang cocok (semua periode)' : '📭 Belum ada transaksi'}
+            </p>
+          )}
+          {dataTampil.map((r) => (
+            <KartuRiwayat
+              key={r.id}
+              r={r}
+              onDetail={() => setDetailId(r.id)}
+              onUbah={() => setEditId(r.id)}
+              onCetak={() =>
+                cetakNota(
+                  r,
+                  r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined,
+                  profil?.nama,
                 )
-              })}
-            </tbody>
-          </table>
+              }
+              onHapus={() => hapus(r)}
+              linkWA={linkWhatsApp(r.nomorHP, teksNotaWA(r, r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined))}
+            />
+          ))}
         </div>
 
         <div style={{ marginTop: 12, padding: 12, background: '#e8f5e9', borderRadius: 6, fontWeight: 700, lineHeight: 1.8 }}>
@@ -882,7 +953,7 @@ export default function TransaksiPage() {
       </div>
 
       {detailRiwayat && (
-        <Modal title="📋 Detail Transaksi" onClose={() => setDetailIdx(null)}>
+        <Modal title="📋 Detail Transaksi" onClose={() => setDetailId(null)}>
           {detailRiwayat.noTransaksi && <p>🧾 No. Transaksi: <strong>{detailRiwayat.noTransaksi}</strong></p>}
           <p>📅 Tanggal: {detailRiwayat.tgl}</p>
           <p>👤 Pelanggan: {detailRiwayat.namaPelanggan}</p>
@@ -931,7 +1002,7 @@ export default function TransaksiPage() {
           data={editRiwayat}
           pemilik={profil?.peran === 'pemilik'}
           poinSudahMasuk={poinLedger.some((l) => l.riwayatId === editRiwayat.id && l.jenis === 'earn')}
-          onClose={() => setEditIdx(null)}
+          onClose={() => setEditId(null)}
           onKlaimPoin={async (hpBaru, namaBaru) => {
             const lunas = (editRiwayat.sisaBayar || 0) <= 0
             const kolom = { nomor_hp: hpBaru }
@@ -956,7 +1027,7 @@ export default function TransaksiPage() {
                   ? `✅ Poin susulan masuk!\n📱 ${hpBaru}\n🎁 +${poin} poin`
                   : `✅ No. HP dipasang: ${hpBaru}\n🎁 ${poin} poin akan masuk setelah transaksi ini lunas.`,
               )
-              setEditIdx(null)
+              setEditId(null)
             } catch (err) {
               notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
             }
@@ -965,7 +1036,7 @@ export default function TransaksiPage() {
             try {
               await ubahRiwayat(editRiwayat.id, kolom)
               notify('✅ Data berhasil diubah!')
-              setEditIdx(null)
+              setEditId(null)
             } catch (err) {
               notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
             }
@@ -987,7 +1058,7 @@ export default function TransaksiPage() {
                 })
               }
               notify(`✅ Pembayaran dicatat!\nDibayar: ${formatRupiah(nominal)} (${caraBayar})\nSisa sekarang: ${formatRupiah(sisaBaru)}`)
-              setEditIdx(null)
+              setEditId(null)
             } catch (err) {
               notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
             }
@@ -1015,7 +1086,85 @@ function SaranBox({ saranList, onPilih }) {
   )
 }
 
-function SaranBarangBox({ saranBarang, onPilih }) {
+// Kolom jumlah di keranjang: bebas diketik (boleh kosong sebentar), baru dipakai waktu selesai
+// (keluar dari kolom / Enter). Kalau jumlah berubah dari luar (tombol − ＋), ikut diperbarui.
+function InputJumlah({ nilai, onSelesai }) {
+  const [teks, setTeks] = useState(String(nilai))
+  useEffect(() => setTeks(String(nilai)), [nilai])
+  const selesai = () => {
+    if (teks !== String(nilai)) onSelesai(teks)
+    setTeks(String(nilai))
+  }
+  return (
+    <input
+      type="number"
+      min="1"
+      inputMode="numeric"
+      value={teks}
+      onChange={(e) => setTeks(e.target.value)}
+      onBlur={selesai}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+      style={{ width: 64, textAlign: 'center', padding: '6px 4px' }}
+      aria-label="Jumlah"
+    />
+  )
+}
+
+// Satu transaksi di Riwayat Penjualan — kartu (bukan tabel lebar), enak dibaca di HP tanpa geser ke samping.
+function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkWA }) {
+  const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'
+  const lunas = (r.sisaBayar || 0) <= 0
+  const adaPelanggan = !isPelangganUmum(r.namaPelanggan)
+  const plat = r.platKendaraan && r.platKendaraan !== '-' ? r.platKendaraan : ''
+  const tombol = { padding: '4px 10px', minHeight: 32 }
+  return (
+    <div style={{ padding: '10px 12px', borderBottom: '1px solid #eee' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0 }}>
+          <b style={{ overflowWrap: 'anywhere' }}>{adaPelanggan ? r.namaPelanggan : '🚶 Umum'}</b>
+          {plat && <span style={{ color: '#555' }}> · {plat}</span>}
+          <div style={{ fontSize: 12, color: '#888' }}>
+            {r.tgl}
+            {r.namaMekanik && r.namaMekanik !== '-' && <> · 🔧 {r.namaMekanik}</>}
+            {r.nomorHP && r.nomorHP !== '-' && <> · 📱 {r.nomorHP}</>}
+          </div>
+        </div>
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(r.totalBayar || 0)}</b>
+          <div style={{ fontSize: 12, color: '#666', whiteSpace: 'nowrap' }}>{ikonCaraBayar(r.caraBayar || 'Tunai')} {r.caraBayar || 'Tunai'}</div>
+          <span className="badge" style={{ background: lunas ? '#dcfce7' : '#fee2e2', color: lunas ? '#15803d' : '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap', marginTop: 2, display: 'inline-block' }}>
+            {lunas ? '✅ Lunas' : `⚠️ Sisa ${formatRupiah(r.sisaBayar)}`}
+          </span>
+        </div>
+      </div>
+      <div
+        onClick={onDetail}
+        title={uraian}
+        style={{
+          fontSize: 13, color: '#374151', marginTop: 4, cursor: 'pointer',
+          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere',
+        }}
+      >
+        {uraian}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+        <button className="btn btn-blue btn-sm" style={tombol} onClick={onDetail} title="Detail">📋</button>
+        <button className="btn btn-orange btn-sm" style={tombol} onClick={onUbah} title="Ubah / pelunasan">✏️</button>
+        <button className="btn btn-blue btn-sm" style={tombol} onClick={onCetak} title="Cetak nota">🖨️</button>
+        {linkWA && (
+          <a className="btn btn-sm" href={linkWA} target="_blank" rel="noreferrer" style={{ ...tombol, background: '#25d366', textDecoration: 'none' }} title="Kirim nota lewat WhatsApp">
+            💬
+          </a>
+        )}
+        <AksiPemilik><button className="btn btn-red btn-sm" style={tombol} onClick={onHapus} title="Hapus">🗑️</button></AksiPemilik>
+      </div>
+    </div>
+  )
+}
+
+const TOMBOL_QTY = { minWidth: 40, padding: '4px 0', fontSize: 18, background: '#e5e7eb', color: '#333' }
+
+function SaranBarangBox({ saranBarang, onPilih, keranjang = [] }) {
   return (
     <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 260, overflowY: 'auto' }}>
       {saranBarang.map((b) => (
@@ -1024,8 +1173,11 @@ function SaranBarangBox({ saranBarang, onPilih }) {
           style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', gap: 8 }}
           onMouseDown={() => onPilih(b)}
         >
-          <span>{b.nama} <small style={{ color: '#888' }}>({b.kode})</small></span>
-          <small style={{ color: (b.stok || 0) <= 0 ? '#c00' : '#888', whiteSpace: 'nowrap' }}>Stok: {b.stok || 0}</small>
+          <span>
+            {b.nama} <small style={{ color: '#888' }}>({b.kode})</small>
+            {keranjang.some((x) => x.kode === b.kode) && <small style={{ color: '#2563eb' }}> · di keranjang ×{keranjang.find((x) => x.kode === b.kode).jumlah}</small>}
+          </span>
+          <small style={{ color: (b.stok || 0) <= 0 ? '#c00' : '#888', whiteSpace: 'nowrap' }}>{(b.stok || 0) <= 0 ? 'Habis' : `Stok: ${b.stok}`} ＋</small>
         </div>
       ))}
     </div>

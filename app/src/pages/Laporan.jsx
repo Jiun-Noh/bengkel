@@ -86,6 +86,13 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const { tambahInvestor, ubahInvestor, hapusInvestor } = useInvestorMutations()
 
   const [jenisGrafik, setJenisGrafik] = useState('harian') // 'harian' | 'jam' | 'tahunan'
+  // Laporan dipecah per bagian (tab) biar nggak perlu scroll panjang. Tiap kali masuk Laporan selalu
+  // mulai dari Ringkasan (sama seperti bulan yang selalu mulai dari bulan ini).
+  const [tabLaporan, setTabLaporan] = useState('ringkasan')
+  function gantiTabLaporan(t) {
+    setTabLaporan(t)
+    window.scrollTo(0, 0)
+  }
   const [pengSetting, setPengSetting] = useState({
     persenPemilik: pengaturan?.persenPemilik ?? 60,
     persenCadangan: pengaturan?.persenCadangan ?? 15,
@@ -525,10 +532,9 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
 
   return (
     <div>
-      <KotakPilihBulan bulan={bulanDipilih} onChange={setBulanDipilih} />
-      <h1>💰 Laporan &amp; Pembagian Hasil (Pemilik)</h1>
-
+      <KotakPilihBulan bulan={bulanDipilih} onChange={setBulanDipilih} tab={tabLaporan} onTab={gantiTabLaporan} />
       <div className="card">
+        {tabLaporan === 'ringkasan' && (<>
         <h2>📈 Penjualan — {labelBulanIni}</h2>
 
         <div className="summary-grid">
@@ -591,6 +597,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
             <button className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => backupExcel(true)}>Semua data</button>
           </div>
         </details>
+        </>)}
+        {tabLaporan === 'pengeluaran' && (<>
         <div style={{ margin: '15px 0', padding: 15, background: '#fdf2f8', borderRadius: 6, border: '1px solid #fbcfe8' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
             <h3 style={{ margin: 0 }}>💸 Pengeluaran Bulan Ini — {labelBulanIni}</h3>
@@ -817,6 +825,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           )}
         </div>
 
+        </>)}
+        {tabLaporan === 'hutang' && (<>
         <div style={{ margin: '15px 0', padding: 15, background: '#fff7ed', borderRadius: 6, border: '1px solid #fed7aa' }}>
           <h3>🚚 Hutang Supplier</h3>
           <p style={{ fontSize: 12, color: '#888', marginTop: -6, marginBottom: 10 }}>
@@ -941,6 +951,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           <p style={{ marginTop: 10, fontWeight: 700 }}>Total Belum Lunas: {formatRupiah(totalHutangBelumLunas)}</p>
         </div>
 
+        </>)}
+        {tabLaporan === 'gaji' && (<>
         <div style={{ margin: '15px 0 0', padding: 10, background: '#fff', borderRadius: 6, border: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <label style={{ fontWeight: 700, fontSize: 13 }}>⏰ Jam Masuk Standar:</label>
           <input
@@ -969,6 +981,8 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           bulanIni={bulanDipilih}
         />
 
+        </>)}
+        {tabLaporan === 'ringkasan' && (<>
         <div style={{ margin: '15px 0', padding: 15, background: '#fff8e1', borderRadius: 6 }}>
           <h3>📈 Ringkasan Bulan Ini — {labelBulanIni}</h3>
           <p style={{ fontSize: 12, color: '#888', marginTop: -8, marginBottom: 10 }}>
@@ -1019,7 +1033,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
             )
           })()}
           {ringkasanBulanIni.labaBersih < 0 && (
-            <p style={{ fontSize: 12, color: '#dc2626', marginTop: 6 }}>⚠️ Bulan ini rugi — Pembagian Laba Bersih di bawah jadi Rp 0.</p>
+            <p style={{ fontSize: 12, color: '#dc2626', marginTop: 6 }}>⚠️ Bulan ini rugi — Pembagian Laba Bersih (tab 💰 Bagi Hasil) jadi Rp 0.</p>
           )}
 
           <p style={{ fontWeight: 600, margin: '14px 0 4px' }}>ℹ️ Info lain (tidak mengubah Laba Bersih)</p>
@@ -1063,8 +1077,13 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
             ⓘ Laba Bersih sudah termasuk transaksi yang belum dibayar penuh — uangnya belum tentu sudah di tangan. Belanja Stok bukan biaya: uangnya
             berubah jadi barang di rak (lihat Nilai stok), modalnya dipotong waktu barangnya terjual.
           </p>
+          <button type="button" className="btn btn-sm btn-blue" style={{ marginTop: 4 }} onClick={() => gantiTabLaporan('bagi')}>
+            💰 Lihat Pembagian Laba Bersih ›
+          </button>
         </div>
 
+        </>)}
+        {tabLaporan === 'bagi' && (<>
         <PembagianLabaBersih
           labaBersih={Math.max(0, ringkasanBulanIni.labaBersih)}
           labelBulanIni={labelBulanIni}
@@ -1079,6 +1098,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
           hapusInvestor={hapusInvestor}
         />
 
+        </>)}
         {bukaBelumDibayar && (
           <ModalBelumDibayar piutang={piutang} labelBulanIni={labelBulanIni} onClose={() => setBukaBelumDibayar(false)} />
         )}
@@ -2012,21 +2032,46 @@ function PembagianLabaBersih({
 // Pemilih bulan untuk seluruh halaman Laporan. Bar-nya NEMPEL di bawah header waktu di-scroll
 // (halaman ini panjang — biar ganti bulan nggak perlu balik ke atas). Dibuat satu baris tipis
 // supaya nggak makan layar HP; keterangannya di luar bar, ikut ter-scroll.
-function KotakPilihBulan({ bulan, onChange }) {
+const TAB_LAPORAN = [
+  ['ringkasan', '📈 Ringkasan'],
+  ['pengeluaran', '💸 Pengeluaran'],
+  ['hutang', '🚚 Hutang'],
+  ['gaji', '👥 Gaji'],
+  ['bagi', '💰 Bagi Hasil'],
+]
+
+function KotakPilihBulan({ bulan, onChange, tab, onTab }) {
   return (
     <>
       <div
         style={{
           position: 'sticky', top: 'var(--tinggi-header, 0px)', zIndex: 9,
-          margin: '-14px -12px 0', padding: '8px 12px',
+          margin: '-14px -12px 0', padding: '8px 12px 6px',
           background: 'rgba(255,255,255,0.97)', borderBottom: '1px solid #e5e7eb', boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
-          display: 'flex', justifyContent: 'center',
         }}
       >
-        <PilihBulan bulan={bulan} onChange={onChange} ringkas />
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <PilihBulan bulan={bulan} onChange={onChange} ringkas />
+        </div>
+        {/* Tab bagian Laporan — geser ke samping kalau nggak muat */}
+        <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginTop: 6, paddingBottom: 2, scrollbarWidth: 'none' }}>
+          {TAB_LAPORAN.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onTab(k)}
+              style={{
+                flexShrink: 0, border: 'none', borderRadius: 999, padding: '6px 12px', minHeight: 32, fontSize: 13, cursor: 'pointer',
+                background: tab === k ? '#2563eb' : '#eef2f7', color: tab === k ? 'white' : '#334155', fontWeight: tab === k ? 700 : 500,
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       <p style={{ fontSize: 12, color: '#888', margin: '6px 0 12px', textAlign: 'center' }}>
-        ⓘ Semua angka di halaman ini (grafik, pengeluaran, gaji, laba bersih) ikut bulan yang dipilih di atas.
+        ⓘ Semua angka di halaman ini ikut bulan yang dipilih di atas.
       </p>
     </>
   )

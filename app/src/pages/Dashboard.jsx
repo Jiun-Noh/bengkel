@@ -7,6 +7,8 @@ import { useAbsensiQuery } from '../hooks/useAbsensi'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah } from '../lib/format'
 import { ModalBelumDibayar, hitungPiutang } from '../components/common/Piutang'
+import { linkWhatsApp } from '../lib/whatsapp'
+import { SHOP } from '../lib/shopInfo'
 
 // 🚨 Perlu Restock — dasar hitungan (pemilik belanja sendiri ke grosir, barang bisa datang hari itu juga):
 const HARI_DATA_JUAL = 30 // laju jual dihitung dari penjualan 30 hari terakhir
@@ -14,6 +16,13 @@ const HARI_MIN_DATA = 7 // barang baru: minimal dibagi 7 hari, biar laku 1–2 h
 const HARI_TAMPIL = 7 // tampil kalau perkiraan habis ≤ 7 hari lagi
 const HARI_TARGET_BELI = 14 // saran beli = cukup untuk 14 hari
 const MAKS_TAMPIL = 5 // sisanya lewat tombol "▼ Lihat semua"
+const MAKS_TERLARIS = 20 // Paling Laku: 5 tampil, bisa dibuka sampai 20
+
+// 🔔 Waktunya ganti oli — pelanggan yang ganti oli mesin terakhir 60–150 hari lalu (lebih lama dari itu
+// kemungkinan sudah servis di tempat lain). Cuma yang punya nomor WA.
+const HARI_GANTI_OLI = 60
+const HARI_MAKS_INGATKAN = 150
+const KUNCI_SUDAH_DIINGATKAN = 'bengkel.oliDiingatkan' // { kunciPelanggan: 'YYYY-MM-DD' } — per HP ini
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
 const BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
@@ -67,9 +76,24 @@ export default function Dashboard({ onNavigate }) {
 
   const keRestock = () => onNavigate?.('stok', pemilik ? 'pembelian' : 'barang')
 
+  const [sudahDiingatkan, setSudahDiingatkan] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(KUNCI_SUDAH_DIINGATKAN) || '{}') || {}
+    } catch {
+      return {}
+    }
+  })
+  function tandaiDiingatkan(kunci) {
+    setSudahDiingatkan((lama) => {
+      const baru = { ...lama, [kunci]: hariIni }
+      try { localStorage.setItem(KUNCI_SUDAH_DIINGATKAN, JSON.stringify(baru)) } catch { /* abaikan */ }
+      return baru
+    })
+  }
+  const waktunyaOli = useMemo(() => hitungWaktunyaGantiOli(riwayat, hariIni), [riwayat, hariIni])
+
   return (
     <div>
-      <h1 style={{ textAlign: 'center', marginBottom: 2 }}>📊 Dashboard Bengkel</h1>
       <p style={{ textAlign: 'center', color: '#888', fontSize: 13, margin: '0 0 14px' }}>
         {NAMA_HARI[tglHariIni.getDay()]}, {tglHariIni.getDate()} {BULAN_PANJANG[tglHariIni.getMonth()]} {tglHariIni.getFullYear()}
       </p>
@@ -155,21 +179,19 @@ export default function Dashboard({ onNavigate }) {
       </div>
 
       <div className="card">
+        <h3 style={{ marginBottom: 4 }}>🔔 Waktunya Ganti Oli</h3>
+        <p style={{ fontSize: 12, color: '#888', margin: '0 0 8px' }}>
+          ⓘ Pelanggan yang terakhir ganti oli di sini {HARI_GANTI_OLI}–{HARI_MAKS_INGATKAN} hari lalu. Ketuk 💬 buat kirim pengingat lewat WhatsApp.
+        </p>
+        <DaftarGantiOli data={waktunyaOli} sudahDiingatkan={sudahDiingatkan} onKirim={tandaiDiingatkan} />
+      </div>
+
+      <div className="card">
         <h3 style={{ marginBottom: 4 }}>🔥 Paling Laku — {HARI_DATA_JUAL} Hari Terakhir</h3>
         {terlaris.length === 0 ? (
           <div style={{ color: '#666' }}>Belum ada penjualan barang {HARI_DATA_JUAL} hari terakhir</div>
         ) : (
-          terlaris.map((x, i) => (
-            <div key={x.kunci} style={{ padding: '6px 0', borderBottom: '1px dashed #ddd', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                {i + 1}. {x.nama}
-              </span>
-              <span style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                <strong>× {x.jumlah}</strong>
-                {pemilik && <small style={{ display: 'block', color: '#888' }}>{formatRupiah(x.penjualan)}</small>}
-              </span>
-            </div>
-          ))
+          <DaftarTerlaris data={terlaris} pemilik={pemilik} />
         )}
       </div>
 
@@ -256,7 +278,8 @@ function hitungTerlaris(riwayat, barang, hariIni) {
     ;(r.items || []).forEach((it) => {
       const kode = it.kode || kodeDariNama[it.nama]
       const kunci = kode || 'nama:' + (it.nama || '?')
-      const x = (hasil[kunci] ||= { kunci, nama: perKode[kode]?.nama || it.nama || 'Barang', jumlah: 0, penjualan: 0 })
+      const b = perKode[kode]
+      const x = (hasil[kunci] ||= { kunci, nama: b?.nama || it.nama || 'Barang', jumlah: 0, penjualan: 0, stok: b ? Number(b.stok) || 0 : null, satuan: b?.satuan || '' })
       x.jumlah += Number(it.jumlah) || 0
       x.penjualan += Number(it.subtotal) || (Number(it.jumlah) || 0) * (Number(it.hargaJual) || 0)
     })
@@ -264,7 +287,7 @@ function hitungTerlaris(riwayat, barang, hariIni) {
   return Object.values(hasil)
     .filter((x) => x.jumlah > 0)
     .sort((a, b) => b.jumlah - a.jumlah || b.penjualan - a.penjualan)
-    .slice(0, 5)
+    .slice(0, MAKS_TERLARIS)
 }
 
 // Kehadiran hari ini dari data Absensi. Freelance nggak dihitung "belum absen" (datangnya nggak tiap hari) —
@@ -326,7 +349,9 @@ const fmtLaju = (v) => v.toLocaleString('id-ID', { maximumFractionDigits: v < 1 
 //   sisa hari  = (stok + pesanan yang belum datang) ÷ laju/hari
 //   saran beli = laju × 14 hari − (stok + pesanan)
 // Barang yang 30 hari terakhir nggak laku sama sekali nggak ikut (walau stoknya 0 — nggak mendesak).
-// Sisa hari sama → yang labanya per hari lebih besar dulu (rugi lebih banyak kalau sampai kosong).
+// Sisa hari sama (mis. sama-sama Habis = 0 hari) → yang paling laku dulu: makin laku, makin banyak
+// pembeli yang kecewa tiap hari barangnya kosong. (Dulu pakai laba/hari → barang mahal yang jarang
+// laku bisa nyalip barang laris yang untungnya tipis, mis. minuman.)
 function hitungPerluRestock(barang, riwayat, pembelian, hariIniIso) {
   const hariIni = new Date(hariIniIso + 'T00:00:00')
   const batasAwal = new Date(hariIni)
@@ -368,11 +393,10 @@ function hitungPerluRestock(barang, riwayat, pembelian, hariIniIso) {
         laju,
         sisaHari,
         saranBeli: Math.max(1, Math.ceil(laju * HARI_TARGET_BELI - efektif)),
-        labaPerHari: laju * Math.max(0, (b.hargaJual || 0) - (b.hargaPokok || 0)),
       }
     })
     .filter(Boolean)
-    .sort((a, b) => a.sisaHari - b.sisaHari || b.labaPerHari - a.labaPerHari)
+    .sort((a, b) => a.sisaHari - b.sisaHari || b.laju - a.laju || a.nama.localeCompare(b.nama))
 }
 
 function warnaSisa(x) {
@@ -414,6 +438,128 @@ function DaftarPerluRestockIsi({ data }) {
       {data.length > MAKS_TAMPIL && (
         <button type="button" className="btn btn-sm" style={{ marginTop: 8, background: '#e5e7eb', color: '#333' }} onClick={() => setSemua((x) => !x)}>
           {semua ? '▲ Tampilkan lebih sedikit' : `▼ Lihat semua (${data.length})`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function DaftarTerlaris({ data, pemilik }) {
+  const [semua, setSemua] = useState(false)
+  const tampil = semua ? data : data.slice(0, MAKS_TAMPIL)
+  return (
+    <div>
+      {tampil.map((x, i) => (
+        <div key={x.kunci} style={{ padding: '6px 0', borderBottom: '1px dashed #ddd', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {i + 1}. {x.nama}
+            {x.stok !== null && (
+              <small style={{ display: 'block', paddingLeft: 16, color: x.stok <= 0 ? '#b91c1c' : '#888', fontWeight: x.stok <= 0 ? 700 : 400 }}>
+                {x.stok <= 0 ? '❌ Stok habis' : `Sisa stok ${x.stok}${x.satuan ? ' ' + x.satuan : ''}`}
+              </small>
+            )}
+          </span>
+          <span style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+            <strong>× {x.jumlah}</strong>
+            {pemilik && <small style={{ display: 'block', color: '#888' }}>{formatRupiah(x.penjualan)}</small>}
+          </span>
+        </div>
+      ))}
+      {data.length > MAKS_TAMPIL && (
+        <button type="button" className="btn btn-sm" style={{ marginTop: 8, background: '#e5e7eb', color: '#333' }} onClick={() => setSemua((x) => !x)}>
+          {semua ? '▲ Tampilkan lebih sedikit' : `▼ Lihat ${data.length} teratas`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Ganti oli mesin = transaksi yang ada barang oli (kode berisi "OLI" / nama berisi OLI/OIL, kecuali oli
+// gardan/gear) atau jasa "Ganti Oli". Dikelompokkan per pelanggan (nomor HP + plat), ambil yang terakhir.
+const RE_OLI = /\b(OLI|OIL)\b/
+const RE_BUKAN_OLI_MESIN = /GARDAN|GEAR|TRANSMISI|REM|BRAKE|SHOCK|FORK/
+function transaksiGantiOli(r) {
+  const barangOli = (r.items || []).some((it) => {
+    const teks = `${it.kode || ''} ${it.nama || ''}`.toUpperCase()
+    return (/(^|-)OLI(-|$)/.test((it.kode || '').toUpperCase()) || RE_OLI.test(teks)) && !RE_BUKAN_OLI_MESIN.test(teks)
+  })
+  const jasaOli = [...(r.jasaItems || []).map((j) => j.nama), r.namaJasa || ''].some((n) => /GANTI OLI/.test((n || '').toUpperCase()))
+  return barangOli || jasaOli
+}
+
+function hitungWaktunyaGantiOli(riwayat, hariIniIso) {
+  const hariIni = new Date(hariIniIso + 'T00:00:00')
+  const terakhir = {} // kunci → transaksi ganti oli terakhir
+  riwayat.forEach((r) => {
+    const hp = (r.nomorHP || '').replace(/\D/g, '')
+    if (hp.length < 8 || !transaksiGantiOli(r)) return
+    const t = ambilTanggalDariTeks(r.tgl)
+    if (!t) return
+    const plat = (r.platKendaraan || '').replace(/\s+/g, '').toUpperCase()
+    const kunci = `${hp}|${plat}`
+    if (!terakhir[kunci] || t > terakhir[kunci].t) terakhir[kunci] = { r, t, kunci }
+  })
+  return Object.values(terakhir)
+    .map(({ r, t, kunci }) => ({ r, kunci, hari: Math.floor((hariIni - t) / 86400000) }))
+    .filter((x) => x.hari >= HARI_GANTI_OLI && x.hari <= HARI_MAKS_INGATKAN)
+    .sort((a, b) => a.hari - b.hari) // yang baru jatuh tempo dulu — paling mungkin balik
+}
+
+function pesanGantiOli(r, hari) {
+  const nama = (r.namaPelanggan || '').trim()
+  const sapaan = !nama || ['-', 'UMUM', 'UNKNOWN'].includes(nama.toUpperCase()) ? 'Kak' : `Kak ${nama}`
+  const plat = r.platKendaraan && r.platKendaraan !== '-' ? ` ${r.platKendaraan}` : ''
+  const tanggal = (r.tgl || '').split(' ')[0]
+  return (
+    `Halo ${sapaan}, salam dari ${SHOP.nama} 🙏\n` +
+    `Motor${plat} terakhir ganti oli di tempat kami tanggal ${tanggal} (±${hari} hari lalu). ` +
+    `Sudah waktunya ganti oli lagi biar mesin tetap awet & enak dipakai 🏍️\n` +
+    `Ditunggu mampir ya, Kak. Terima kasih 🙏`
+  )
+}
+
+function DaftarGantiOli({ data, sudahDiingatkan, onKirim }) {
+  const [semua, setSemua] = useState(false)
+  if (data.length === 0) return <div style={{ color: '#888', fontSize: 13 }}>Belum ada pelanggan yang jatuh tempo ganti oli.</div>
+  const belum = data.filter((x) => !sudahDiingatkan[x.kunci])
+  const urut = [...belum, ...data.filter((x) => sudahDiingatkan[x.kunci])] // yang sudah diingatkan ke bawah
+  const tampil = semua ? urut : urut.slice(0, MAKS_TAMPIL)
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: '#555', marginBottom: 4 }}>
+        {belum.length} belum diingatkan · {data.length - belum.length} sudah
+      </div>
+      {tampil.map(({ r, kunci, hari }) => {
+        const tglIngat = sudahDiingatkan[kunci]
+        const wa = linkWhatsApp(r.nomorHP, pesanGantiOli(r, hari))
+        const nama = (r.namaPelanggan || '').trim()
+        return (
+          <div key={kunci} style={{ padding: '8px 0', borderBottom: '1px dashed #ddd', display: 'flex', gap: 8, alignItems: 'center', opacity: tglIngat ? 0.55 : 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ overflowWrap: 'anywhere' }}>{!nama || nama === '-' || nama.toUpperCase() === 'UMUM' ? r.nomorHP : nama}</b>
+              {r.platKendaraan && r.platKendaraan !== '-' && <span style={{ color: '#555' }}> · {r.platKendaraan}</span>}
+              <div style={{ fontSize: 12, color: '#888' }}>
+                Ganti oli {hari} hari lalu ({(r.tgl || '').split(' ')[0]}){tglIngat ? ` · ✅ diingatkan ${tglIngat}` : ''}
+              </div>
+            </div>
+            {wa && (
+              <a
+                className="btn btn-sm"
+                href={wa}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => onKirim(kunci)}
+                style={{ background: '#25d366', textDecoration: 'none', flexShrink: 0 }}
+              >
+                💬 WA
+              </a>
+            )}
+          </div>
+        )
+      })}
+      {urut.length > MAKS_TAMPIL && (
+        <button type="button" className="btn btn-sm" style={{ marginTop: 8, background: '#e5e7eb', color: '#333' }} onClick={() => setSemua((x) => !x)}>
+          {semua ? '▲ Tampilkan lebih sedikit' : `▼ Lihat semua (${urut.length})`}
         </button>
       )}
     </div>

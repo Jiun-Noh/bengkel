@@ -3,6 +3,7 @@
 import Modal from './Modal'
 import { formatRupiah } from '../../lib/format'
 import { SHOP } from '../../lib/shopInfo'
+import { nomorWhatsApp } from '../../lib/whatsapp'
 
 function ambilTanggalDariTeks(tgl) {
   if (!tgl) return null
@@ -31,14 +32,6 @@ export function hitungPiutang(riwayat, bulan) {
     jumlahSemua: semua.length,
     totalSemua: semua.reduce((s, r) => s + r.sisaBayar, 0),
   }
-}
-
-// Nomor HP Indonesia → format wa.me (62…). null kalau bukan nomor yang masuk akal.
-function nomorWhatsApp(hp) {
-  let d = (hp || '').replace(/\D/g, '')
-  if (d.startsWith('0')) d = '62' + d.slice(1)
-  else if (d.startsWith('8')) d = '62' + d
-  return /^62\d{8,13}$/.test(d) ? d : null
 }
 
 function linkTagihWA(r) {

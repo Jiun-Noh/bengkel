@@ -30,7 +30,6 @@ export default function StokPage({ awal = 'barang' }) {
 
   return (
     <div>
-      <h1>🗂️ Manajemen Katalog</h1>
       <div className="row" style={{ marginBottom: 12 }}>
         {tab.map(([nilai, label]) => (
           <button

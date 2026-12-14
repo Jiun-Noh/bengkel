@@ -301,8 +301,6 @@ export default function AbsensiPage() {
 
   return (
     <div>
-      <h1>📅 Manajemen Absensi Karyawan</h1>
-
       <div className="card">
         <h2>📋 Rekap Absensi {labelBulan}</h2>
         <div className="table-wrap table-scroll">

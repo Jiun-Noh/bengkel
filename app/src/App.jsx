@@ -120,7 +120,13 @@ export default function App() {
 
       <nav className="bottom-nav">
         {TABS.map((t) => (
-          <button key={t.key} className={tab === t.key ? 'active' : ''} onClick={() => { setKatalogAwal('barang'); setTab(t.key) }}>
+          <button key={t.key} className={tab === t.key ? 'active' : ''} onClick={() => {
+              // Pindah tab → selalu mulai dari atas. Tap tab yang sedang dibuka → gulir halus ke atas.
+              const sama = tab === t.key
+              setKatalogAwal('barang')
+              setTab(t.key)
+              window.scrollTo({ top: 0, behavior: sama ? 'smooth' : 'auto' })
+            }}>
             <span className="ic">{t.icon}</span>
             <span>{t.label}</span>
           </button>
