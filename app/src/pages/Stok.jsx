@@ -11,6 +11,7 @@ import { GRID_KARTU, KARTU, TOMBOL_KARTU } from '../components/common/gayaKartu'
 import AksiPemilik from '../components/common/AksiPemilik'
 import PembelianSection, { buatDraftPembelian, hargaTerakhirPerKode, tambahKeDraft } from './Pembelian'
 import { usePembelianQuery } from '../hooks/usePembelian'
+import InputHapus from '../components/common/InputHapus'
 
 const STOK_MINIM = 3
 const FORM_KOSONG = { kode: '', nama: '', jenisMotor: '', satuan: 'PCS', hargaPokok: '', hargaJual: '', jumlahStok: '' }
@@ -387,7 +388,7 @@ function BarangSection({ onRestock }) {
   return (
     <div>
       <div className="card">
-        <input placeholder="🔍 Cari Kode / Nama Barang / Motor..." value={cari} onChange={(e) => setCari(e.target.value)} />
+        <InputHapus placeholder="🔍 Cari Kode / Nama Barang / Motor..." value={cari} onChange={(e) => setCari(e.target.value)} />
         {/* Filter stok: satu baris, nggak pernah turun ke baris kedua (bisa digeser kalau layarnya sempit) */}
         <div style={{ display: 'flex', gap: 6, marginTop: 8, overflowX: 'auto', scrollbarWidth: 'none' }}>
           {[
@@ -660,7 +661,7 @@ function JasaSection() {
   return (
     <div>
       <div className="card">
-        <input placeholder="🔍 Cari Nama Jasa..." value={cari} onChange={(e) => setCari(e.target.value)} />
+        <InputHapus placeholder="🔍 Cari Nama Jasa..." value={cari} onChange={(e) => setCari(e.target.value)} />
         <div style={{ ...GRID_KARTU, marginTop: 10 }}>
           {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
           {!isLoading && hasil.length === 0 && (

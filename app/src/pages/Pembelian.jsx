@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useBarangQuery } from '../hooks/useBarang'
 import { usePembelianQuery, usePembelianMutations } from '../hooks/usePembelian'
@@ -7,6 +7,7 @@ import { useUI } from '../contexts/UIContext'
 import { formatRupiah } from '../lib/format'
 import { hariIniLokal, urutTerbaru } from '../lib/belanjaStok'
 import PilihBulan from '../components/common/PilihBulan'
+import InputHapus from '../components/common/InputHapus'
 
 // 🛒 Pembelian stok (khusus pemilik): belanja barang dagangan dicatat di sini, BUKAN di
 // Laporan → Pengeluaran. Satu simpan = stok bertambah + harga pokok dihitung ulang (rata-rata
@@ -72,7 +73,6 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
   const { notify, confirm } = useUI()
 
   const [cari, setCari] = useState('')
-  const refCari = useRef(null)
   const [saving, setSaving] = useState(false)
   const [bulanLihat, setBulanLihat] = useState(hariIniLokal().substring(0, 7))
   const [cariRiwayat, setCariRiwayat] = useState('') // diisi → cari di SEMUA bulan
@@ -103,13 +103,27 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
     return draft.items.map((it, idx) => {
       const b = barangPerKode[it.kode]
       const jumlah = parseInt(it.jumlah, 10) || 0
-      const harga = it.harga === '' ? null : parseInt(it.harga, 10)
-      const teks = { teksJumlah: it.jumlah, teksHarga: it.harga }
+      // Harga bisa diisi per satuan ATAU total baris (sesuai nota) — yang terakhir diketik yang dipakai
+      // (it.sumber), yang satunya dihitung. Dari total: harga/satuan = total ÷ jumlah dibulatkan (buat
+      // harga pokok), tapi total-nya tetap disimpan persis angka nota (subtotal, lihat
+      // migrasi_pembelian_subtotal_nota.sql) → total & Hutang Supplier sama dengan nota.
+      const pakaiTotal = it.sumber === 'total'
+      const totalKetik = pakaiTotal && it.total !== '' && it.total != null ? parseInt(it.total, 10) : null
+      const harga = pakaiTotal
+        ? totalKetik != null && !Number.isNaN(totalKetik) && jumlah > 0 ? Math.round(totalKetik / jumlah) : null
+        : it.harga === '' || it.harga == null ? null : parseInt(it.harga, 10)
+      const teks = {
+        teksJumlah: it.jumlah,
+        teksHarga: pakaiTotal ? (harga != null ? String(harga) : '') : it.harga,
+        teksTotal: pakaiTotal ? it.total : harga != null && jumlah > 0 ? String(jumlah * harga) : '',
+        selisih: totalKetik != null && harga != null ? totalKetik - jumlah * harga : 0,
+      }
+      const subtotal = totalKetik != null && harga != null ? totalKetik : jumlah * (harga || 0)
       if (!b) return { ...it, ...teks, idx, b: null, jumlah, harga, subtotal: 0 }
       const awal = jalan[it.kode] || { stok: b.stok || 0, hp: b.hargaPokok || 0 }
       const baru = jumlah > 0 && harga != null && harga >= 0 ? hargaPokokBaru(awal.stok, awal.hp, jumlah, harga) : null
       if (baru != null) jalan[it.kode] = { stok: awal.stok + jumlah, hp: baru }
-      return { ...it, ...teks, idx, b, jumlah, harga, subtotal: jumlah * (harga || 0), hpLama: awal.hp, hpBaru: baru }
+      return { ...it, ...teks, idx, b, jumlah, harga, subtotal, hpLama: awal.hp, hpBaru: baru }
     })
   }, [draft.items, barangPerKode])
 
@@ -167,19 +181,6 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
     document.getElementById('jumlah-beli-' + b.kode)?.focus()
   }
 
-  // Kolom cari diketuk → geser ke atas (tepat di bawah bar tab yang nempel), biar daftar hasil cari
-  // nggak ketutup keyboard. Ditunda sedikit: browser HP juga menggeser layar waktu keyboard muncul.
-  function naikkanCari() {
-    setTimeout(() => {
-      const el = refCari.current
-      if (!el) return
-      const bar = document.querySelector('[data-bartab]')
-      const batasAtas = bar ? bar.getBoundingClientRect().bottom : 0
-      const geser = el.getBoundingClientRect().top - batasAtas - 30 // 30 ≈ label "Tambah barang"
-      if (Math.abs(geser) > 4) window.scrollBy({ top: geser, behavior: 'smooth' })
-    }, 250)
-  }
-
   async function simpan(e) {
     e.preventDefault()
     if (baris.length === 0) {
@@ -193,7 +194,7 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
           ? `❌ Barang ${salah.kode} sudah tidak ada di katalog — hapus dari daftar.`
           : salah.jumlah <= 0
             ? `⚠️ Isi jumlah beli untuk ${salah.b.nama}!`
-            : `⚠️ Isi harga beli per ${salah.b.satuan || 'PCS'} untuk ${salah.b.nama}!`,
+            : `⚠️ Isi harga beli (per ${salah.b.satuan || 'PCS'} atau total) untuk ${salah.b.nama}!`,
         'error',
       )
       return
@@ -207,7 +208,7 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
     const gratis = baris.filter((r) => r.harga === 0)
     const ok = await confirm(
       `🛒 Simpan ${sudahDatang ? 'pembelian' : 'PESANAN'} ${formatRupiah(total)}?\n\n` +
-        baris.map((r) => `• ${r.b.nama} ${sudahDatang ? '+' : '×'}${r.jumlah} @ ${formatRupiah(r.harga)}`).join('\n') +
+        baris.map((r) => `• ${r.b.nama} ${sudahDatang ? '+' : '×'}${r.jumlah} @ ${formatRupiah(r.harga)}${r.selisih ? ` = ${formatRupiah(r.subtotal)}` : ''}`).join('\n') +
         (sudahDatang ? '\n\n📦 Barang sudah datang → stok langsung bertambah.' : '\n\n⏳ Barang belum datang → stok BELUM bertambah. Tekan "✅ Terima barang" nanti waktu barangnya datang.') +
         (draft.statusBayar === 'Hutang' ? `\n🚚 Masuk Hutang Supplier: ${supplier}` : '\n✅ Lunas') +
         (gratis.length ? `\n\n⚠️ Harga beli Rp 0: ${gratis.map((r) => r.b.nama).join(', ')} (barang gratis/bonus?)` : ''),
@@ -220,7 +221,8 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
         tanggal: draft.tanggal,
         namaSupplier: supplier,
         statusBayar: draft.statusBayar,
-        items: baris.map((r) => ({ kode: r.kode, jumlah: r.jumlah, harga: r.harga })),
+        // subtotal cuma dikirim kalau beda dari jumlah × harga (diisi lewat Total, ada pembulatan)
+        items: baris.map((r) => ({ kode: r.kode, jumlah: r.jumlah, harga: r.harga, ...(r.selisih ? { subtotal: r.subtotal } : {}) })),
         waktu: waktuRestock(draft.tanggal),
         sudahDatang,
       })
@@ -280,22 +282,11 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
     <div>
       {tab === 'catat' && (
       <form className="card" onSubmit={simpan}>
-        <h2 style={{ margin: '0 0 6px' }}>🛒 Catat Pembelian Stok</h2>
-        <details style={{ fontSize: 12, color: '#666', marginBottom: 10 }}>
-          <summary style={{ cursor: 'pointer' }}>ⓘ Belanja barang dagangan dicatat di sini (bukan di Pengeluaran)</summary>
-          <p style={{ margin: '4px 0 0' }}>
-            <b>Jangan</b> lagi dicatat di Laporan → Pengeluaran. Stok bertambah dan harga pokok dihitung ulang otomatis (rata-rata dari stok lama + barang
-            baru).
-          </p>
-        </details>
-
         <div className="field" style={{ position: 'relative' }}>
           <label>Tambah barang</label>
-          <input
-            ref={refCari}
+          <InputHapus
             value={cari}
             onChange={(e) => setCari(e.target.value)}
-            onFocus={naikkanCari}
             placeholder="🔍 Ketik kode / nama / motor…"
             autoComplete="off"
           />
@@ -436,30 +427,13 @@ export default function PembelianSection({ draft, setDraft, tab = 'catat' }) {
 
       {tab === 'riwayat' && (
       <div className="card">
-        <h2 style={{ margin: '0 0 8px' }}>📋 Riwayat Pembelian</h2>
-        <div style={{ position: 'relative', marginBottom: 8 }}>
-          <input
-            value={cariRiwayat}
-            onChange={(e) => setCariRiwayat(e.target.value)}
-            placeholder="🔍 Cari barang / supplier (semua bulan)…"
-            style={{ paddingRight: 36 }}
-            autoComplete="off"
-          />
-          {cariRiwayat && (
-            <button
-              type="button"
-              aria-label="Hapus pencarian"
-              onClick={() => setCariRiwayat('')}
-              style={{
-                position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
-                width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
-                background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
-              }}
-            >
-              ✕
-            </button>
-          )}
-        </div>
+        <InputHapus
+          value={cariRiwayat}
+          onChange={(e) => setCariRiwayat(e.target.value)}
+          placeholder="🔍 Cari barang / supplier (semua bulan)…"
+          gayaBungkus={{ marginBottom: 8 }}
+          autoComplete="off"
+        />
         {/* Selama mencari, pilihan bulan nggak dipakai (cari di semua bulan) → diredupkan */}
         <div style={hasilCariRiwayat ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!hasilCariRiwayat}>
           <PilihBulan bulan={bulanLihat} onChange={setBulanLihat} ringkas />
@@ -520,6 +494,7 @@ function ItemPembelian({ p, sibuk, onTerima, onBatal }) {
         {p.items.map((it, i) => (
           <div key={i}>
             • {it.nama} ×{it.jumlah} @ {formatRupiah(it.harga)}
+            {it.subtotal != null && it.subtotal !== it.jumlah * it.harga && <> = {formatRupiah(it.subtotal)}</>}
             {it.hargaPokokLama != null && it.hargaPokokLama !== it.hargaPokokBaru && (
               <span style={{ color: '#888' }}> (pokok {formatRupiah(it.hargaPokokLama)} → {formatRupiah(it.hargaPokokBaru)})</span>
             )}
@@ -574,8 +549,31 @@ function BarisPembelian({ r, terakhir, sudahDatang, onUbah, onHapus }) {
         </div>
         <div className="field" style={{ flex: '1.4 1 0', marginBottom: 0 }}>
           <label style={{ fontSize: 12 }}>Harga beli / {b.satuan || 'PCS'}</label>
-          <input type="number" inputMode="numeric" min="0" value={r.teksHarga} onChange={(e) => onUbah({ harga: e.target.value })} placeholder="Rp" />
+          <input type="number" inputMode="numeric" min="0" value={r.teksHarga} onChange={(e) => onUbah({ harga: e.target.value, sumber: 'harga' })} placeholder="Rp" />
         </div>
+      </div>
+      {/* Total baris = angka di nota. Diisi → harga per satuan dihitung otomatis (nggak perlu kalkulator) */}
+      <div className="field" style={{ marginTop: 6, marginBottom: 0 }}>
+        <label style={{ fontSize: 12 }}>
+          atau Total ({r.teksJumlah || '…'} {b.satuan || 'PCS'}) sesuai nota
+        </label>
+        <input
+          type="number"
+          inputMode="numeric"
+          min="0"
+          value={r.teksTotal}
+          onChange={(e) => onUbah({ total: e.target.value, sumber: 'total' })}
+          placeholder="Rp total"
+          style={r.sumber === 'total' ? { borderColor: '#2563eb' } : undefined}
+        />
+        {r.sumber === 'total' && r.teksTotal && !(r.jumlah > 0) && (
+          <div style={{ fontSize: 12, color: '#c2410c', marginTop: 2 }}>⚠️ Isi jumlah dulu buat hitung harga per {b.satuan || 'PCS'}.</div>
+        )}
+        {r.selisih !== 0 && (
+          <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>
+            ≈ {formatRupiah(r.harga)} / {b.satuan || 'PCS'} (dibulatkan, buat harga pokok) · total tetap tercatat {formatRupiah(r.subtotal)} sesuai nota
+          </div>
+        )}
       </div>
       {terakhir && (
         <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
@@ -600,7 +598,6 @@ function BarisPembelian({ r, terakhir, sudahDatang, onUbah, onHapus }) {
             </span>
           )}
         </span>
-        <b>{formatRupiah(r.subtotal)}</b>
       </div>
       {rugi && (
         <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>

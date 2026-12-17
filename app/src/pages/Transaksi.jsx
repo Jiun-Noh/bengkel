@@ -14,6 +14,7 @@ import AksiPemilik from '../components/common/AksiPemilik'
 import FilterPeriode, { labelPeriode } from '../components/common/FilterPeriode'
 import BarTab from '../components/common/BarTab'
 import { CARA_BAYAR, ikonCaraBayar, FormPelunasan, useCatatPelunasan, pesanPelunasan } from '../components/common/Pelunasan'
+import InputHapus from '../components/common/InputHapus'
 
 const FORM_KOSONG = {
   namaPelanggan: '',
@@ -46,6 +47,7 @@ function tanpaHP(hp) {
 const BATAS_HARI_KLAIM_POIN = 7
 
 const JUMLAH_BARANG_CEPAT = 5 // tombol barang paling laku di bagian Barang
+const JUMLAH_JASA_CEPAT = 1 // tombol jasa paling sering di bagian Jasa (mis. Tambah Angin)
 
 const MAX_PERSEN_MEKANIK = 40 // total % bagi hasil semua mekanik di satu transaksi, disepakati dengan pemilik
 
@@ -280,6 +282,32 @@ export default function TransaksiPage() {
         jenisMotor: f.jenisMotor.trim() ? f.jenisMotor : ditemukan.jenisMotor,
       }))
     }
+  }
+
+  // Jasa paling sering 30 hari terakhir → tombol cepat di atas kolom cari jasa (cuma yang masih ada di katalog).
+  const jasaCepat = useMemo(() => {
+    const batas = new Date()
+    batas.setHours(0, 0, 0, 0)
+    batas.setDate(batas.getDate() - 29)
+    const perNama = Object.fromEntries(jasaList.map((j) => [j.nama.trim().toUpperCase(), j]))
+    const kali = {}
+    riwayat.forEach((r) => {
+      const t = ambilTanggalDariTeks(r.tgl)
+      if (!t || t < batas) return
+      ;(r.jasaItems || []).forEach((x) => {
+        const n = (x.nama || '').trim().toUpperCase()
+        if (perNama[n]) kali[n] = (kali[n] || 0) + 1
+      })
+    })
+    return Object.entries(kali)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, JUMLAH_JASA_CEPAT)
+      .map(([n]) => perNama[n])
+  }, [riwayat, jasaList])
+
+  // Ketuk tombol jasa cepat → langsung masuk keranjang dengan harga katalog (ketuk lagi = tambah lagi).
+  function tambahJasaCepat(j) {
+    setKeranjangJasa((prev) => [...prev, { id: Date.now() + Math.random(), nama: j.nama, harga: Number(j.harga) || 0 }])
   }
 
   function pilihJasa(j) {
@@ -647,7 +675,7 @@ export default function TransaksiPage() {
               🚶 Pelanggan Umum
             </button>
           </div>
-          <input
+          <InputHapus
             value={form.namaPelanggan}
             onChange={(e) => { setForm((f) => ({ ...f, namaPelanggan: kapitalNama(e.target.value) })); setSaranAktif('nama') }}
             onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
@@ -660,13 +688,13 @@ export default function TransaksiPage() {
         <div className="field">
           <label>Nomor HP</label>
           {/* Pelanggan buru-buru? Cukup Nomor HP — poin tetap tercatat walau nama kosong */}
-          <input value={form.nomorHP} onChange={(e) => isiDariHP(e.target.value)} placeholder="📱 Nomor HP / WhatsApp" inputMode="tel" />
+          <InputHapus value={form.nomorHP} onChange={(e) => isiDariHP(e.target.value)} placeholder="📱 Nomor HP / WhatsApp" inputMode="tel" />
         </div>
         {/* Plat & motor pendek → sebaris */}
         <div className="row" style={{ alignItems: 'flex-start' }}>
         <div className="field" style={{ position: 'relative', flex: '1 1 130px' }}>
           <label>Nomor Plat</label>
-          <input
+          <InputHapus
             value={form.platKendaraan}
             onChange={(e) => { setForm((f) => ({ ...f, platKendaraan: e.target.value.toUpperCase() })); setSaranAktif('plat') }}
             onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
@@ -678,7 +706,7 @@ export default function TransaksiPage() {
         </div>
         <div className="field" style={{ flex: '1 1 130px' }}>
           <label>Jenis Motor</label>
-          <input value={form.jenisMotor} onChange={(e) => setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() }))} placeholder="HONDA BEAT" />
+          <InputHapus value={form.jenisMotor} onChange={(e) => setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() }))} placeholder="HONDA BEAT" />
         </div>
         </div>
 
@@ -702,9 +730,43 @@ export default function TransaksiPage() {
         <h3 style={{ fontSize: 15 }}>
           🔧 Jasa Service <small style={{ fontWeight: 400, color: '#888', fontSize: 12 }}>· boleh lebih dari satu</small>
         </h3>
+        {jasaCepat.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 6px', marginBottom: 8, paddingTop: 6 }}>
+            {jasaCepat.map((j) => {
+              const diKeranjang = keranjangJasa.filter((x) => x.nama === j.nama).length
+              return (
+                <button
+                  key={j.nama}
+                  type="button"
+                  onClick={() => tambahJasaCepat(j)}
+                  title="Ketuk buat tambah (harga katalog)"
+                  style={{
+                    position: 'relative', border: '1px solid ' + (diKeranjang ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
+                    background: diKeranjang ? '#dbeafe' : 'white', color: '#1e293b', fontSize: 13, cursor: 'pointer', maxWidth: '100%',
+                  }}
+                >
+                  <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    ＋ {j.nama} <span style={{ color: '#64748b' }}>· {formatRupiah(Number(j.harga) || 0)}</span>
+                  </span>
+                  {diKeranjang > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute', top: -7, right: -5, minWidth: 20, height: 20, padding: '0 5px', borderRadius: 999,
+                        background: '#2563eb', color: 'white', fontSize: 11, fontWeight: 700, lineHeight: '20px', textAlign: 'center',
+                        boxSizing: 'border-box', pointerEvents: 'none',
+                      }}
+                    >
+                      {diKeranjang}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div className="row">
           <div style={{ flex: '2 1 160px', position: 'relative' }}>
-            <input
+            <InputHapus
               placeholder="🔍 Cari jasa…"
               value={jasaCari}
               onChange={(e) => { setJasaCari(e.target.value); setSaranJasaAktif(true) }}
@@ -752,7 +814,7 @@ export default function TransaksiPage() {
           </small>
         </h3>
         <div style={{ position: 'relative' }}>
-          <input
+          <InputHapus
             placeholder="🔍 Cari/Pilih Mekanik..."
             value={mekanikCari}
             onChange={(e) => { setMekanikCari(e.target.value); setSaranMekanikAktif(true) }}
@@ -835,7 +897,7 @@ export default function TransaksiPage() {
           </div>
         )}
         <div style={{ position: 'relative' }}>
-          <input
+          <InputHapus
             placeholder="🔍 Cari Kode / Nama Barang… (ketuk buat tambah)"
             value={kodeJual}
             onChange={(e) => { setKodeJual(e.target.value.toUpperCase()); setSaranBarangAktif(true) }}
@@ -987,31 +1049,13 @@ export default function TransaksiPage() {
 
       {tabTransaksi === 'riwayat' && (
       <div className="card">
-        <h2>📝 Riwayat Penjualan</h2>
         <div style={{ marginBottom: 10, padding: 10, background: '#f0f7ff', borderRadius: 6 }}>
-          <div style={{ position: 'relative' }}>
-            <input
-              placeholder="🔍 Ketik Nama / Plat / Nomor HP..."
-              value={cari}
-              onChange={(e) => setCari(e.target.value)}
-              style={{ paddingRight: 36 }}
-              autoComplete="off"
-            />
-            {cari && (
-              <button
-                type="button"
-                aria-label="Hapus pencarian"
-                onClick={() => setCari('')}
-                style={{
-                  position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
-                  width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
-                  background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
-                }}
-              >
-                ✕
-              </button>
-            )}
-          </div>
+          <InputHapus
+            placeholder="🔍 Ketik Nama / Plat / Nomor HP..."
+            value={cari}
+            onChange={(e) => setCari(e.target.value)}
+            autoComplete="off"
+          />
           {/* Selama mencari, filter tanggal nggak dipakai (cari di semua periode) → diredupkan */}
           <div style={cari.trim() ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!cari.trim()}>
             <FilterPeriode dari={filterDari} sampai={filterSampai} onChange={(d, s) => { setFilterDari(d); setFilterSampai(s) }} />
@@ -1183,9 +1227,14 @@ export default function TransaksiPage() {
   )
 }
 
+// Daftar saran: maks. ±4–5 baris (sisanya di-scroll di dalam daftar) → muat di atas keyboard HP.
+// Pilih langsung di mousedown (kolom ketik lepas fokus → keyboard menutup). Sengaja TIDAK pakai trik
+// "cegah mousedown + pilih di click" — di halaman ini bikin kolom berikutnya kadang nggak bisa diketik.
+const TINGGI_SARAN = 200
+
 function SaranBox({ saranList, onPilih }) {
   return (
-    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }}>
+    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
       {saranList.map((p) => (
         <div
           key={p.nama + p.plat}
@@ -1296,7 +1345,7 @@ const TOMBOL_QTY = { minWidth: 40, padding: '4px 0', fontSize: 18, background: '
 
 function SaranBarangBox({ saranBarang, onPilih, keranjang = [] }) {
   return (
-    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 260, overflowY: 'auto' }}>
+    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
       {saranBarang.map((b) => (
         <div
           key={b.kode}
@@ -1316,7 +1365,7 @@ function SaranBarangBox({ saranBarang, onPilih, keranjang = [] }) {
 
 function SaranJasaBox({ saranJasa, onPilih }) {
   return (
-    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 260, overflowY: 'auto' }}>
+    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
       {saranJasa.map((j) => (
         <div
           key={j.id}
@@ -1333,7 +1382,7 @@ function SaranJasaBox({ saranJasa, onPilih }) {
 
 function SaranMekanikBox({ saranMekanik, onPilih }) {
   return (
-    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 260, overflowY: 'auto' }}>
+    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
       {saranMekanik.map((s) => (
         <div
           key={s.kode}
@@ -1468,6 +1517,7 @@ const TOMBOL_HAPUS_KECIL = { padding: '4px 10px', minHeight: 32, flexShrink: 0 }
 function BarBayar({ jumlah, total, onBayar }) {
   return (
     <div
+      className="bar-bayar"
       style={{
         position: 'fixed', left: 0, right: 0, zIndex: 14,
         bottom: 'calc(56px + env(safe-area-inset-bottom))',

@@ -332,6 +332,13 @@ th {
   font-weight: 700;
 }
 
+/* Lagi ngetik di HP (keyboard terbuka) → menu bawah, FAB & bar Bayar disembunyikan (lihat lib/perilakuInput.js) */
+body.mengetik .bottom-nav,
+body.mengetik .fab,
+body.mengetik .bar-bayar {
+  display: none;
+}
+
 /* ====== FAB (floating action button) ====== */
 .fab {
   position: fixed;

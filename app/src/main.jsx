@@ -5,6 +5,7 @@ import App from './App.jsx'
 import { AuthProvider } from './contexts/AuthContext.jsx'
 import { UIProvider } from './contexts/UIContext.jsx'
 import './index.css'
+import './lib/perilakuInput.js' // perilaku kolom isian di semua halaman (pilih-semua angka, mode ngetik di HP)
 
 const queryClient = new QueryClient({
   defaultOptions: {

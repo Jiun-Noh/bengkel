@@ -53,11 +53,32 @@ export function useAbsensiMutations() {
     await invalidate()
   }
 
+  // Banyak sekaligus (✅ Semua Datang / 🏠 Semua Pulang) — satu permintaan ke server.
+  async function simpanAbsensiBanyak(daftar) {
+    if (!daftar.length) return
+    const { error } = await db.from('absensi').upsert(
+      daftar.map((data) => ({
+        tanggal: data.tanggal,
+        jam_datang: data.jamDatang,
+        jam_pulang: data.jamPulang,
+        jam_kerja: data.jamKerja,
+        jabatan: data.jabatan,
+        nama: data.nama,
+        status: data.status,
+        keterangan: data.keterangan,
+        bulan: data.bulan,
+      })),
+      { onConflict: 'tanggal,nama' },
+    )
+    if (error) throw error
+    await invalidate()
+  }
+
   async function hapusAbsensi(tanggal, nama) {
     const { error } = await db.from('absensi').delete().eq('tanggal', tanggal).eq('nama', nama)
     if (error) throw error
     await invalidate()
   }
 
-  return { simpanAbsensi, hapusAbsensi }
+  return { simpanAbsensi, simpanAbsensiBanyak, hapusAbsensi }
 }

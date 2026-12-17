@@ -1,4 +1,5 @@
 import { SHOP } from './shopInfo'
+import { hariIniLokal } from './belanjaStok'
 
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 
@@ -35,7 +36,7 @@ export function cetakSuratStaff(staff, daftarAbsensi = []) {
 
   const mulai = formatTanggalIndo(staff.tanggalMulai) || '—'
   const keluar = formatTanggalIndo(staff.tanggalKeluar) || 'sekarang'
-  const tanggalCetak = formatTanggalIndo(new Date().toISOString().split('T')[0])
+  const tanggalCetak = formatTanggalIndo(hariIniLokal()) // tanggal lokal (toISOString = UTC → sebelum jam 8 pagi jadi kemarin)
   const isMagang = staff.jabatan === 'Magang'
 
   const judul = isMagang ? 'SURAT KETERANGAN MAGANG' : 'SURAT PENGALAMAN KERJA'

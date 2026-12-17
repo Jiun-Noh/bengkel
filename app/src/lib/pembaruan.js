@@ -7,6 +7,31 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-17',
+    tanggal: '17 Desember 2026',
+    item: [
+      { teks: '🗓️ Absensi: kotak "Hari Ini" di paling atas — ketuk ✅ Datang / 🏠 Pulang di samping nama, langsung tercatat dengan jam saat itu. Ada juga ✅ Semua Datang & 🏠 Semua Pulang buat sekaligus. Izin / ½ hari / jam lain → lewat ⋯.' },
+      { teks: '⚠️ Absensi: "Lupa absen?" — muncul kalau mekanik sudah ada servis tapi belum absen, atau jam pulang belum diisi. Ketuk ➕ Catat / ✏️ Isi buat melengkapi.' },
+      { teks: '📝 Form absensi lebih ringkas: status (Hadir / ½ Hari / Izin / TanpaKet) jadi tombol di atas, kolom Jabatan dihapus. Tanggal otomatis sekarang benar walau absen sebelum jam 8 pagi.' },
+      { teks: '👥 Laporan → Gaji: tiap staf jadi kartu ala slip gaji (Gaji Pokok + Bagi Hasil + Lembur − Potongan = Total), total gaji bulan ini di atas. Ketuk baris yang ada › buat rincian.', untuk: 'pemilik' },
+      { teks: '💰 Laporan → Bagi Hasil: Laba Bersih & bar pembagian di atas (langsung kelihatan pas 100% atau belum), Pemilik / Investor / Cadangan dalam satu daftar.', untuk: 'pemilik' },
+      { teks: '🛒 Pembelian: layar nggak lompat lagi waktu ketuk kolom cari barang.', untuk: 'pemilik' },
+    ],
+  },
+  {
+    versi: '2026-12-16',
+    tanggal: '16 Desember 2026',
+    item: [
+      { teks: '🔧 Jasa paling sering (mis. Tambah Angin) sekarang ada tombolnya di bagian Jasa — sekali ketuk langsung masuk keranjang dengan harga katalog.' },
+      { teks: '✕ Kolom isian sekarang ada tombol ✕ buat hapus isi sekaligus. Kolom angka (jumlah, harga, nominal) waktu diketuk langsung terpilih semua → tinggal ketik angka baru.' },
+      { teks: '📱 Waktu ngetik di HP, menu bawah & bar Bayar disembunyikan sementara, jadi daftar saran (nama, plat, jasa, mekanik, barang) nggak ketutup lagi. Daftar sarannya juga lebih pendek biar muat di atas keyboard.' },
+      { teks: '🧾 Judul yang cuma makan tempat (Riwayat Penjualan, Catat Pembelian Stok, Riwayat Pembelian) dihapus.' },
+      { teks: '🧮 Pembelian: sekarang bisa isi TOTAL sesuai nota (mis. 12 botol = Rp 683.820) — harga per satuan dihitung otomatis, nggak perlu kalkulator lagi. Total yang tercatat tetap persis sesuai nota.', untuk: 'pemilik' },
+      { teks: '💸 Laporan → Pengeluaran lebih ringkas: form catat dilipat (➕ Catat Pengeluaran), filter kategori satu baris, ringkasan total di atas daftar. Pilih saran deskripsi → kursor langsung pindah ke Nominal.', untuk: 'pemilik' },
+      { teks: '🚚 Laporan → Hutang Supplier: total Belum Lunas langsung di atas, form catat dilipat dengan saran nama supplier, filter Semua / Belum Lunas / Lunas, dan daftar jadi kartu (nggak perlu geser ke samping).', untuk: 'pemilik' },
+    ],
+  },
+  {
     versi: '2026-12-15',
     tanggal: '15 Desember 2026',
     item: [

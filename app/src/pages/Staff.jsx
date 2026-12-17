@@ -8,6 +8,7 @@ import { JABATAN_OPTIONS } from '../lib/jabatanOptions'
 import { cetakSuratStaff } from '../lib/cetakSurat'
 import Fab from '../components/common/Fab'
 import { GRID_KARTU, KARTU, TOMBOL_KARTU } from '../components/common/gayaKartu'
+import InputHapus from '../components/common/InputHapus'
 
 const FORM_KOSONG = {
   nama: '',
@@ -360,7 +361,7 @@ export default function StaffPage() {
     <div>
       <div className="card">
         <h2>📋 Daftar Staff</h2>
-        <input placeholder="🔍 Cari Kode / Nama Staff..." value={cari} onChange={(e) => setCari(e.target.value)} />
+        <InputHapus placeholder="🔍 Cari Kode / Nama Staff..." value={cari} onChange={(e) => setCari(e.target.value)} />
         <div style={{ ...GRID_KARTU, marginTop: 10 }}>
           {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
           {!isLoading && hasil.length === 0 && (

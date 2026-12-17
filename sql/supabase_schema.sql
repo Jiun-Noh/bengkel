@@ -378,7 +378,10 @@ $$;
 
 -- Catat pembelian. p_sudah_datang = false → pesanan (stok belum ditambah). Hutang → otomatis masuk
 -- Hutang Supplier (hutangnya ada sejak dipesan, bukan sejak barang datang).
--- p_items: [{"kode": "...", "jumlah": 5, "harga": 69585}, ...]
+-- p_items: [{"kode": "...", "jumlah": 5, "harga": 69585, "subtotal": 347925}, ...]
+-- subtotal (opsional) = total baris persis seperti di nota (mis. 12 botol Rp 40.000). harga tetap
+-- harga per satuan yang dibulatkan (buat harga pokok). Tanpa subtotal → jumlah × harga (seperti dulu).
+-- Selisih subtotal vs jumlah × harga cuma boleh sebesar pembulatan (< jumlah rupiah).
 create or replace function catat_pembelian(
   p_tanggal date,
   p_supplier text,
@@ -394,6 +397,7 @@ declare
   v_kode text;
   v_jumlah integer;
   v_harga integer;
+  v_subtotal integer;
   v_nama text;
   v_total integer := 0;
   v_items jsonb := '[]'::jsonb;
@@ -424,14 +428,18 @@ begin
     if v_harga is null or v_harga < 0 then
       raise exception 'Harga beli % tidak boleh minus', v_kode;
     end if;
+    v_subtotal := coalesce((v_it->>'subtotal')::integer, v_jumlah * v_harga);
+    if v_subtotal < 0 or abs(v_subtotal - v_jumlah * v_harga) >= greatest(v_jumlah, 1) then
+      raise exception 'Total % (Rp %) tidak cocok dengan % × Rp %', v_kode, v_subtotal, v_jumlah, v_harga;
+    end if;
     select nama into v_nama from barang where kode = v_kode;
     if not found then
       raise exception 'Barang % tidak ditemukan', v_kode;
     end if;
 
-    v_total := v_total + v_jumlah * v_harga;
+    v_total := v_total + v_subtotal;
     v_items := v_items || jsonb_build_array(jsonb_build_object(
-      'kode', v_kode, 'nama', v_nama, 'jumlah', v_jumlah, 'harga', v_harga, 'subtotal', v_jumlah * v_harga));
+      'kode', v_kode, 'nama', v_nama, 'jumlah', v_jumlah, 'harga', v_harga, 'subtotal', v_subtotal));
     v_desk := v_desk || case when v_desk = '' then '' else ', ' end || v_nama || ' ×' || v_jumlah;
   end loop;
 

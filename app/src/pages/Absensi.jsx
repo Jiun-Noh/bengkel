@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useStaffQuery } from '../hooks/useStaff'
 import { useAbsensiQuery, useAbsensiMutations } from '../hooks/useAbsensi'
+import { useRiwayatQuery } from '../hooks/useRiwayat'
+import { hariIniLokal } from '../lib/belanjaStok'
 import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { hitungJamKerja } from '../lib/format'
-import { JABATAN_OPTIONS as JABATAN_OPTIONS_DASAR } from '../lib/jabatanOptions'
 import Fab from '../components/common/Fab'
 import PilihBulan, { bulanIniISO } from '../components/common/PilihBulan'
 import { GRID_KARTU, KARTU, TOMBOL_KARTU, BAR_NEMPEL } from '../components/common/gayaKartu'
-
-const JABATAN_OPTIONS = [{ value: '', label: '🗂️ Semua' }, ...JABATAN_OPTIONS_DASAR]
 
 const STATUS_OPTIONS = [
   { value: 'Hadir', label: '✅ Hadir' },
@@ -36,14 +35,15 @@ const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Jul
 export default function AbsensiPage() {
   const { data: staffList = [] } = useStaffQuery(true)
   const { data: daftarAbsensi = [], isLoading } = useAbsensiQuery(true)
-  const { simpanAbsensi, hapusAbsensi } = useAbsensiMutations()
+  const { data: riwayat = [] } = useRiwayatQuery(true)
+  const { simpanAbsensi, simpanAbsensiBanyak, hapusAbsensi } = useAbsensiMutations()
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
   const pemilik = profil?.peran === 'pemilik'
 
   const [mode, setMode] = useState('list') // 'list' | 'form'
   const [bulanFilter, setBulanFilter] = useState(bulanIniISO) // 'YYYY-MM' — bulan yang ditampilkan di daftar
-  const [tanggal, setTanggal] = useState(() => new Date().toISOString().split('T')[0])
+  const [tanggal, setTanggal] = useState(hariIniLokal) // tanggal lokal HP (toISOString = UTC → pagi hari jadi tanggal kemarin)
   const [jamDatang, setJamDatang] = useState(jamSekarangHHMM)
   const [jamPulang, setJamPulang] = useState('')
   const [jabatanFilter, setJabatanFilter] = useState('')
@@ -53,6 +53,9 @@ export default function AbsensiPage() {
   const [keterangan, setKeterangan] = useState('')
   const [barisDiedit, setBarisDiedit] = useState(null) // { tanggal, nama } kunci lama
   const [saving, setSaving] = useState(false)
+  const [namaTetap, setNamaTetap] = useState(false) // form dibuka dengan nama sudah ditentukan → tampil sebagai teks
+  const [petunjuk, setPetunjuk] = useState('') // info di atas form (mis. dari "Lupa absen?")
+  const [prosesCepat, setProsesCepat] = useState(false) // tombol Datang/Pulang lagi menyimpan
 
   const editMode = !!barisDiedit
   const absenTanpaJam = status === 'Izin' || status === 'Tanpa Keterangan'
@@ -61,13 +64,13 @@ export default function AbsensiPage() {
 
   const namaOptions = useMemo(() => {
     const aktif = staffList
-      .filter((s) => s.aktif && (!jabatanFilter || s.jabatan === jabatanFilter))
+      .filter((s) => s.aktif)
       .sort((a, b) => a.nama.localeCompare(b.nama))
     if (namaTerpilih && !staffList.some((s) => s.nama === namaTerpilih)) {
       aktif.push({ kode: '_arsip', nama: namaTerpilih, jabatan: arsipJabatan, arsip: true })
     }
     return aktif
-  }, [staffList, jabatanFilter, namaTerpilih, arsipJabatan])
+  }, [staffList, namaTerpilih, arsipJabatan])
 
   function pilihNama(nama) {
     setNamaTerpilih(nama)
@@ -76,20 +79,24 @@ export default function AbsensiPage() {
     if (!editMode) setJamPulang('')
   }
 
-  function bukaTambah() {
+  // isi = { tanggal, nama, jabatan, jamDatang, petunjuk } (opsional) — dari kartu Hari Ini / "Lupa absen?"
+  function bukaTambah(isi = {}) {
     setBarisDiedit(null)
     setArsipJabatan(null)
-    setTanggal(new Date().toISOString().split('T')[0])
-    setJamDatang(jamSekarangHHMM())
+    setTanggal(isi.tanggal || hariIniLokal())
+    setJamDatang(isi.jamDatang ?? jamSekarangHHMM())
     setJamPulang('')
-    setJabatanFilter('')
-    setNamaTerpilih('')
+    setJabatanFilter(isi.jabatan || '')
+    setNamaTerpilih(isi.nama || '')
     setStatus('Hadir')
     setKeterangan('')
+    setPetunjuk(isi.petunjuk || '')
+    setNamaTetap(!!isi.nama)
     setMode('form')
   }
 
   function kembaliKeDaftar() {
+    setPetunjuk('')
     setBarisDiedit(null)
     setArsipJabatan(null)
     setStatus('Hadir')
@@ -100,7 +107,9 @@ export default function AbsensiPage() {
     setMode('list')
   }
 
-  function mulaiEdit(r) {
+  function mulaiEdit(r, info = '') {
+    setPetunjuk(info)
+    setNamaTetap(true)
     const absen = r.status === 'Izin' || r.status === 'Tanpa Keterangan'
     setTanggal(r.tanggal)
     setJamDatang(absen ? '' : r.jamDatang || '')
@@ -202,8 +211,83 @@ export default function AbsensiPage() {
   }, [dataBulanIni])
 
   const rekapStaff = useMemo(() => hitungRekapPerStaff(dataBulanIni), [dataBulanIni])
-  const [thn, bln] = bulanFilter.split('-')
-  const labelBulan = `${NAMA_BULAN[parseInt(bln, 10) - 1]} ${thn}`
+
+  // ===== Hari ini: catat datang / pulang sekali ketuk (jam = jam waktu tombol ditekan) =====
+  const hariIni = hariIniLokal()
+  const servis = useMemo(() => hitungServisPerHari(riwayat), [riwayat])
+  const absenHariIni = useMemo(
+    () => Object.fromEntries(daftarAbsensi.filter((a) => a.tanggal === hariIni).map((a) => [a.nama, a])),
+    [daftarAbsensi, hariIni],
+  )
+  const stafHariIni = useMemo(
+    () =>
+      staffList
+        .filter((s) => s.aktif && (!s.tanggalMulai || s.tanggalMulai <= hariIni) && (!s.tanggalKeluar || s.tanggalKeluar >= hariIni))
+        .sort((a, b) => a.nama.localeCompare(b.nama)),
+    [staffList, hariIni],
+  )
+  // Freelance nggak datang tiap hari → nggak ikut "Semua Datang" (dicatat satu-satu kalau datang)
+  const belumDatang = stafHariIni.filter((s) => !absenHariIni[s.nama] && s.jabatan !== 'Freelance')
+  const belumPulang = stafHariIni.map((s) => absenHariIni[s.nama]).filter((a) => a && sedangKerja(a))
+
+  function dataAbsen(s, jam) {
+    return { tanggal: hariIni, jamDatang: jam, jamPulang: '', jamKerja: hitungJamKerja(jam, ''), jabatan: s.jabatan, nama: s.nama, status: 'Hadir', keterangan: '', bulan: hariIni.slice(0, 7) }
+  }
+  function dataPulang(a, jam) {
+    return { ...a, jamPulang: jam, jamKerja: hitungJamKerja(a.jamDatang, jam) }
+  }
+  async function jalankan(fn, pesanOk) {
+    setProsesCepat(true)
+    try {
+      await fn()
+      notify(pesanOk)
+    } catch (err) {
+      notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
+    } finally {
+      setProsesCepat(false)
+    }
+  }
+  function datang(s) {
+    const jam = jamSekarangHHMM()
+    jalankan(() => simpanAbsensi(dataAbsen(s, jam)), `✅ ${s.nama} datang ${jam}`)
+  }
+  function pulang(a) {
+    const jam = jamSekarangHHMM()
+    jalankan(() => simpanAbsensi(dataPulang(a, jam)), `🏠 ${a.nama} pulang ${jam}`)
+  }
+  async function semuaDatang() {
+    const jam = jamSekarangHHMM()
+    const ok = await confirm(`✅ Catat DATANG jam ${jam} untuk ${belumDatang.length} orang?\n${belumDatang.map((s) => '• ' + s.nama).join('\n')}\n\nYang izin / belum datang: jangan ikut — catat sendiri lewat ⋯`)
+    if (!ok) return
+    jalankan(() => simpanAbsensiBanyak(belumDatang.map((s) => dataAbsen(s, jam))), `✅ ${belumDatang.length} orang datang ${jam}`)
+  }
+  async function semuaPulang() {
+    const jam = jamSekarangHHMM()
+    const ok = await confirm(`🏠 Catat PULANG jam ${jam} untuk ${belumPulang.length} orang?\n${belumPulang.map((a) => '• ' + a.nama).join('\n')}`)
+    if (!ok) return
+    jalankan(() => simpanAbsensiBanyak(belumPulang.map((a) => dataPulang(a, jam))), `🏠 ${belumPulang.length} orang pulang ${jam}`)
+  }
+
+  // ===== "Lupa absen?" di bulan yang dipilih (sebelum hari ini) =====
+  //  • mekanik yang tercatat di transaksi tapi nggak ada absensinya hari itu
+  //  • sudah datang tapi jam pulang kosong
+  const lupa = useMemo(() => {
+    const namaStaf = Object.fromEntries(staffList.map((s) => [kunciNama(s.nama), s]))
+    const adaAbsen = new Set(daftarAbsensi.map((a) => a.tanggal + '|' + kunciNama(a.nama)))
+    const tanpaAbsen = []
+    Object.entries(servis).forEach(([tgl, perNama]) => {
+      if (tgl.slice(0, 7) !== bulanFilter || tgl >= hariIni) return
+      Object.entries(perNama).forEach(([kunci, info]) => {
+        const s = namaStaf[kunci]
+        if (s && !adaAbsen.has(tgl + '|' + kunci)) tanpaAbsen.push({ tanggal: tgl, staf: s, ...info })
+      })
+    })
+    const tanpaPulang = daftarAbsensi
+      .filter((a) => a.bulan === bulanFilter && a.tanggal < hariIni && sedangKerja(a))
+      .map((a) => ({ a, terakhir: servis[a.tanggal]?.[kunciNama(a.nama)]?.terakhir }))
+    const urut = (x, y) => y.tanggal.localeCompare(x.tanggal)
+    return { tanpaAbsen: tanpaAbsen.sort(urut), tanpaPulang: tanpaPulang.sort((x, y) => urut(x.a, y.a)) }
+  }, [servis, staffList, daftarAbsensi, bulanFilter, hariIni])
 
   if (mode === 'form') {
     return (
@@ -214,8 +298,56 @@ export default function AbsensiPage() {
         </div>
 
         <form className="card" style={{ background: '#fff9e6', border: '2px solid #ffc107' }} onSubmit={submit}>
+          {petunjuk && (
+            <p style={{ margin: '0 0 12px', padding: '8px 10px', background: '#fff', border: '1px solid #fcd34d', borderRadius: 8, fontSize: 13, color: '#92400e' }}>
+              ⓘ {petunjuk}
+            </p>
+          )}
+          {/* Siapa */}
+          {namaTetap ? (
+            <div style={{ fontSize: 16, marginBottom: 12 }}>
+              👤 <b>{namaTerpilih}</b>{' '}
+              <span style={{ color: '#888', fontSize: 13 }}>· {stafTerpilih?.jabatan || arsipJabatan || jabatanFilter}{!stafTerpilih && ' (arsip)'}</span>
+            </div>
+          ) : (
+            <div className="field">
+              <label>👤 Nama Staff</label>
+              <select value={namaTerpilih} onChange={(e) => pilihNama(e.target.value)}>
+                <option value="">— Pilih Staff —</option>
+                {namaOptions.map((s) => (
+                  <option key={s.kode} value={s.nama}>
+                    {s.nama} {s.arsip ? '(arsip)' : `(${s.jabatan})`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Status: alasan paling sering buka form ini (izin / ½ hari) → paling atas, sekali ketuk */}
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 12 }} role="radiogroup" aria-label="Status">
+            {STATUS_OPTIONS.map((o) => {
+              const dipilih = status === o.value
+              const w = STATUS_TAMPIL[o.value]
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={dipilih}
+                  onClick={() => ubahStatus(o.value)}
+                  style={{
+                    borderRadius: 999, padding: '6px 8px', minHeight: 36, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap',
+                    border: '1.5px solid ' + (dipilih ? w.fg : '#e5e7eb'), background: dipilih ? w.bg : 'white', color: dipilih ? w.fg : '#475569', fontWeight: dipilih ? 700 : 400,
+                  }}
+                >
+                  {o.label}
+                </button>
+              )
+            })}
+          </div>
+
           <div className="field">
-            <label>Tanggal</label>
+            <label>📅 Tanggal</label>
             <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} />
           </div>
 
@@ -258,41 +390,6 @@ export default function AbsensiPage() {
             </p>
           )}
 
-          <div className="row">
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>💼 Jabatan</label>
-              <select value={jabatanFilter} disabled={editMode} onChange={(e) => setJabatanFilter(e.target.value)}>
-                {JABATAN_OPTIONS.map((j) => (
-                  <option key={j.value} value={j.value}>
-                    {j.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field" style={{ flex: '1 1 200px' }}>
-              <label>👤 Nama Staff</label>
-              <select value={namaTerpilih} disabled={editMode} onChange={(e) => pilihNama(e.target.value)}>
-                <option value="">— Pilih Staff —</option>
-                {namaOptions.map((s) => (
-                  <option key={s.kode} value={s.nama}>
-                    {s.nama} {s.arsip ? '(arsip)' : `(${s.jabatan})`}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="field">
-            <label>📌 Status</label>
-            <select value={status} onChange={(e) => ubahStatus(e.target.value)}>
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <div className="field">
             <label>📝 Keterangan</label>
             <input
@@ -316,8 +413,45 @@ export default function AbsensiPage() {
         <PilihBulan bulan={bulanFilter} onChange={setBulanFilter} ringkas />
       </div>
 
+      <KartuHariIni
+        hariIni={hariIni}
+        staf={stafHariIni}
+        absen={absenHariIni}
+        servisHariIni={servis[hariIni] || {}}
+        belumDatang={belumDatang}
+        belumPulang={belumPulang}
+        sibuk={prosesCepat}
+        pemilik={pemilik}
+        onDatang={datang}
+        onPulang={pulang}
+        onSemuaDatang={semuaDatang}
+        onSemuaPulang={semuaPulang}
+        onLainnya={(s) => {
+          const a = absenHariIni[s.nama]
+          if (a) mulaiEdit(a)
+          else bukaTambah({ nama: s.nama, jabatan: s.jabatan, petunjuk: 'Izin / ½ hari / jam lain? Atur Status & jamnya di sini.' })
+        }}
+      />
+
+      <LupaAbsen
+        lupa={lupa}
+        pemilik={pemilik}
+        onCatat={(x) =>
+          bukaTambah({
+            tanggal: x.tanggal,
+            nama: x.staf.nama,
+            jabatan: x.staf.jabatan,
+            jamDatang: '',
+            petunjuk: `${x.staf.nama} mengerjakan ${x.jumlah} servis tanggal ${labelTanggal(x.tanggal)} (${x.pertama === x.terakhir ? `jam ${x.pertama}` : `pertama ${x.pertama}, terakhir ${x.terakhir}`}) tapi belum absen. Isi jam datang & pulang yang sebenarnya.`,
+          })
+        }
+        onIsiPulang={(x) =>
+          mulaiEdit(x.a, `Jam pulang ${x.a.nama} tanggal ${labelTanggal(x.a.tanggal)} belum diisi.${x.terakhir ? ` Servis terakhir hari itu jam ${x.terakhir}.` : ''}`)
+        }
+      />
+
       <div className="card" style={{ background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
-        <h3 style={{ marginTop: 0, color: '#166534' }}>📊 Ringkasan per Staff — {labelBulan}</h3>
+        <h3 style={{ marginTop: 0, color: '#166534' }}>📊 Ringkasan per Staff</h3>
         {!isLoading && rekapStaff.length === 0 && <p style={{ color: '#666', margin: 0 }}>📭 Belum ada data absensi bulan ini</p>}
         <div style={GRID_KARTU}>
           {rekapStaff.map((r) => (
@@ -343,7 +477,7 @@ export default function AbsensiPage() {
       </div>
 
       <div className="card">
-        <h3 style={{ marginTop: 0 }}>📋 Absensi Harian — {labelBulan}</h3>
+        <h3 style={{ marginTop: 0 }}>📋 Absensi Harian</h3>
         {isLoading && <p style={{ color: '#888', textAlign: 'center' }}>Memuat...</p>}
         {!isLoading && perTanggal.length === 0 && <p style={{ color: '#888', textAlign: 'center' }}>📭 Belum ada data absensi bulan ini</p>}
         {perTanggal.map((g) => (
@@ -358,7 +492,7 @@ export default function AbsensiPage() {
         ))}
       </div>
 
-      <Fab onClick={bukaTambah} title="Input Absensi" />
+      <Fab onClick={() => bukaTambah()} title="Input Absensi" />
     </div>
   )
 }
@@ -431,4 +565,166 @@ function hitungRekapPerStaff(dataBulanIni) {
       const menit = r.totalMenit % 60
       return { ...r, totalHari, teksJam: r.totalMenit > 0 ? `${jam}j ${menit}m` : '—' }
     })
+}
+
+// Sudah datang (Hadir / ½ hari) tapi jam pulang belum diisi
+function sedangKerja(a) {
+  return (a.status === 'Hadir' || a.status === 'Setengah Hari') && !!a.jamDatang && !a.jamPulang
+}
+
+const kunciNama = (n) => (n || '').trim().toUpperCase()
+
+// { 'YYYY-MM-DD': { NAMA: { jumlah, pertama: 'HH:MM', terakhir: 'HH:MM' } } } dari mekanik di transaksi
+// (tgl transaksi: "DD/MM/YYYY HH:MM"). Satu transaksi dikerjakan berdua → dihitung untuk masing-masing.
+function hitungServisPerHari(riwayat) {
+  const hasil = {}
+  riwayat.forEach((r) => {
+    const [tgl, jam = ''] = (r.tgl || '').split(' ')
+    const p = tgl.split('/')
+    if (p.length !== 3) return
+    const iso = `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`
+    const hhmm = jam.slice(0, 5)
+    const nama = r.mekanikItems?.length ? r.mekanikItems.map((m) => m.nama) : (r.namaMekanik || '').split(',')
+    new Set(nama.map(kunciNama).filter((x) => x && x !== '-')).forEach((k) => {
+      const hari = (hasil[iso] ||= {})
+      const x = (hari[k] ||= { jumlah: 0, pertama: hhmm, terakhir: hhmm })
+      x.jumlah += 1
+      if (hhmm && (!x.pertama || hhmm < x.pertama)) x.pertama = hhmm
+      if (hhmm > x.terakhir) x.terakhir = hhmm
+    })
+  })
+  return hasil
+}
+
+// Kartu "Hari Ini": semua staf aktif, datang/pulang sekali ketuk. Jam = jam waktu tombol ditekan
+// (salah jam? ubah lewat ⋯). Mekanik yang sudah ada servis tapi belum absen ditandai ⚠️.
+function KartuHariIni({ hariIni, staf, absen, servisHariIni, belumDatang, belumPulang, sibuk, pemilik, onDatang, onPulang, onSemuaDatang, onSemuaPulang, onLainnya }) {
+  if (staf.length === 0) return null
+  const tombolBesar = { padding: '6px 10px', minHeight: 34, fontSize: 13, whiteSpace: 'nowrap' }
+  return (
+    <div className="card" style={{ border: '2px solid #93c5fd', background: '#f8fbff' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+        <h3 style={{ margin: 0, fontSize: 16 }}>🗓️ Hari Ini <span style={{ fontWeight: 400, color: '#64748b', fontSize: 13 }}>· {labelTanggal(hariIni)}</span></h3>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {belumDatang.length > 0 && (
+            <button type="button" className="btn btn-sm" style={tombolBesar} disabled={sibuk} onClick={onSemuaDatang}>
+              ✅ Semua Datang ({belumDatang.length})
+            </button>
+          )}
+          {belumPulang.length > 0 && (
+            <button type="button" className="btn btn-blue btn-sm" style={tombolBesar} disabled={sibuk} onClick={onSemuaPulang}>
+              🏠 Semua Pulang ({belumPulang.length})
+            </button>
+          )}
+        </div>
+      </div>
+      {staf.map((s) => {
+        const a = absen[s.nama]
+        const sv = servisHariIni[kunciNama(s.nama)]
+        const st = a ? STATUS_TAMPIL[a.status] || { teks: a.status, bg: '#f3f4f6', fg: '#333' } : null
+        const bolehLainnya = !a || pemilik // ubah data yang sudah ada = pemilik (sama seperti ✏️ di daftar)
+        return (
+          <div key={s.kode || s.nama} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid #e5e7eb' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ overflowWrap: 'anywhere' }}>
+                <b>{s.nama}</b> <span style={{ color: '#888', fontSize: 12 }}>· {s.jabatan}</span>
+              </div>
+              <div style={{ fontSize: 12, color: '#555', marginTop: 1 }}>
+                {a ? (
+                  <>
+                    <span className="badge" style={{ background: st.bg, color: st.fg, fontSize: 11, padding: '1px 6px', marginRight: 4 }}>{st.teks}</span>
+                    {a.jamDatang && (
+                      <>
+                        ⏰ <b>{a.jamDatang.slice(0, 5)}</b> – <b>{a.jamPulang ? a.jamPulang.slice(0, 5) : '…'}</b>
+                      </>
+                    )}
+                    {a.keterangan && <span style={{ color: '#777' }}> · {a.keterangan}</span>}
+                  </>
+                ) : sv ? (
+                  <span style={{ color: '#c2410c', fontWeight: 700 }}>⚠️ Belum absen · {sv.jumlah} servis (pertama {sv.pertama})</span>
+                ) : (
+                  <span style={{ color: '#94a3b8' }}>{s.jabatan === 'Freelance' ? 'Belum datang (freelance)' : 'Belum absen'}</span>
+                )}
+              </div>
+            </div>
+            {!a && (
+              <button type="button" className="btn btn-sm" style={tombolBesar} disabled={sibuk} onClick={() => onDatang(s)}>
+                ✅ Datang
+              </button>
+            )}
+            {a && sedangKerja(a) && (
+              <button type="button" className="btn btn-blue btn-sm" style={tombolBesar} disabled={sibuk} onClick={() => onPulang(a)}>
+                🏠 Pulang
+              </button>
+            )}
+            {bolehLainnya && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ ...TOMBOL_KARTU, padding: '4px 8px' }}
+                disabled={sibuk}
+                onClick={() => onLainnya(s)}
+                title={a ? 'Ubah jam / status' : 'Izin, ½ hari, atau jam lain'}
+                aria-label={'Lainnya ' + s.nama}
+              >
+                ⋯
+              </button>
+            )}
+          </div>
+        )
+      })}
+      <p style={{ fontSize: 11, color: '#94a3b8', margin: '6px 0 0' }}>ⓘ Jam = saat ditekan. Salah? Ubah lewat ⋯</p>
+    </div>
+  )
+}
+
+// "Lupa absen?" — servis tanpa absensi & absensi tanpa jam pulang (bulan yang dipilih, sebelum hari ini)
+const MAKS_LUPA = 3 // sisanya lewat "▼ Lihat semua"
+
+function LupaAbsen({ lupa, pemilik, onCatat, onIsiPulang }) {
+  const [semua, setSemua] = useState(false)
+  const total = lupa.tanpaAbsen.length + lupa.tanpaPulang.length
+  if (total === 0) return null
+  // Dipotong bareng: yang belum absen dulu, lalu yang belum isi jam pulang
+  const tanpaAbsen = semua ? lupa.tanpaAbsen : lupa.tanpaAbsen.slice(0, MAKS_LUPA)
+  const tanpaPulang = semua ? lupa.tanpaPulang : lupa.tanpaPulang.slice(0, Math.max(0, MAKS_LUPA - tanpaAbsen.length))
+  const baris = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid #fde68a', fontSize: 13 }
+  return (
+    <div className="card" style={{ background: '#fffbeb', border: '1px solid #fcd34d' }}>
+      <h3 style={{ marginTop: 0, fontSize: 15, color: '#92400e' }}>⚠️ Lupa absen? ({total})</h3>
+      {tanpaAbsen.map((x) => (
+        <div key={'a' + x.tanggal + x.staf.nama} style={baris}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b>{x.staf.nama}</b> — {labelTanggal(x.tanggal)}
+            <br />
+            <small style={{ color: '#92400e' }}>
+              {x.jumlah} servis ({x.pertama === x.terakhir ? `jam ${x.pertama}` : `${x.pertama}–${x.terakhir}`}) tapi belum absen
+            </small>
+          </span>
+          <button type="button" className="btn btn-sm" style={TOMBOL_KARTU} onClick={() => onCatat(x)}>➕ Catat</button>
+        </div>
+      ))}
+      {tanpaPulang.map((x) => (
+        <div key={'p' + x.a.tanggal + x.a.nama} style={baris}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b>{x.a.nama}</b> — {labelTanggal(x.a.tanggal)}
+            <br />
+            <small style={{ color: '#92400e' }}>
+              Datang {x.a.jamDatang?.slice(0, 5)}, jam pulang kosong{x.terakhir ? ` · servis terakhir ${x.terakhir}` : ''}
+            </small>
+          </span>
+          {pemilik && <button type="button" className="btn btn-blue btn-sm" style={TOMBOL_KARTU} onClick={() => onIsiPulang(x)}>✏️ Isi</button>}
+        </div>
+      ))}
+      {total > MAKS_LUPA && (
+        <button
+          type="button"
+          onClick={() => setSemua((v) => !v)}
+          style={{ background: 'none', border: 'none', padding: '6px 0 0', minHeight: 0, color: '#92400e', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+        >
+          {semua ? '▲ Tutup' : `▼ Lihat semua (${total})`}
+        </button>
+      )}
+    </div>
+  )
 }

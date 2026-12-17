@@ -20,6 +20,8 @@ import { cetakKwitansiSupplier } from '../lib/cetakKwitansiSupplier'
 import Modal from '../components/common/Modal'
 import { ModalBelumDibayar, hitungPiutang } from '../components/common/Piutang'
 import PilihBulan, { bulanIniISO } from '../components/common/PilihBulan'
+import InputHapus from '../components/common/InputHapus'
+import { GRID_KARTU } from '../components/common/gayaKartu'
 
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 
@@ -122,6 +124,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   const [ubahKategoriId, setUbahKategoriId] = useState(null)
   const [saranDeskripsiAktif, setSaranDeskripsiAktif] = useState(false)
   const inputDeskripsiRef = useRef(null)
+  const inputNominalRef = useRef(null)
   const [nominalTerakhir, setNominalTerakhir] = useState(null) // petunjuk di kolom Nominal setelah pilih saran
 
   const [formHutangSupplier, setFormHutangSupplier] = useState({
@@ -131,6 +134,9 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
     nominal: '',
   })
   const [savingHutangSupplier, setSavingHutangSupplier] = useState(false)
+  const [bukaFormHutang, setBukaFormHutang] = useState(false) // form ➕ Catat Hutang Supplier (dilipat)
+  const [saranSupplierAktif, setSaranSupplierAktif] = useState(false)
+  const inputDeskHutangRef = useRef(null)
   const [detailHutangId, setDetailHutangId] = useState(null)
   const [bukaBelumDibayar, setBukaBelumDibayar] = useState(false)
   const [formPembayaran, setFormPembayaran] = useState({ tanggal: hariIniLokal(), nominal: '' })
@@ -177,11 +183,14 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   }, [kumpulanSaranDeskripsi, formPengeluaran.deskripsi])
 
   // Pilih saran → deskripsi & kategori terisi. Nominal SENGAJA tidak diisi (mis. token listrik tiap kali
-  // beda) — nominal terakhir cuma jadi petunjuk di kolom Nominal.
+  // beda) — nominal terakhir cuma jadi petunjuk di kolom Nominal. Kursor langsung pindah ke kolom
+  // Nominal: keyboard HP tetap terbuka (cuma ganti ke angka), jadi popup nggak naik-turun dan kolomnya
+  // nggak meleset waktu diketuk.
   function pilihSaranDeskripsi(x) {
     setFormPengeluaran((f) => ({ ...f, deskripsi: x.deskripsi, kategori: x.kategori }))
     setNominalTerakhir(x.nominal)
     setSaranDeskripsiAktif(false)
+    inputNominalRef.current?.focus()
   }
 
   const pengeluaranBulanIni = useMemo(
@@ -192,6 +201,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
   // Pencarian/filter di tabel Pengeluaran & Hutang Supplier CUMA buat tampilan — total
   // Operasional/Maintenance, Laba Bersih, dan Total Belum Lunas tetap dihitung dari data lengkap.
   const [cariPengeluaran, setCariPengeluaran] = useState('')
+  const [bukaFormPengeluaran, setBukaFormPengeluaran] = useState(false) // popup ➕ Catat Pengeluaran
   const [filterKategoriPengeluaran, setFilterKategoriPengeluaran] = useState('')
   const [cariHutang, setCariHutang] = useState('')
   const [filterStatusHutang, setFilterStatusHutang] = useState('')
@@ -251,6 +261,32 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
     )
   }, [hutangSupplierUrut, cariHutang, filterStatusHutang])
   const hutangDifilter = !!(cariHutang.trim() || filterStatusHutang)
+
+  // Saran nama supplier dari catatan hutang & 🛒 Pembelian sebelumnya (paling sering dulu) → ketik
+  // sedikit, pilih, nama sama persis (nggak ada "CV Sumber Jaya" vs "Sumber jaya").
+  const daftarSupplier = useMemo(() => {
+    const per = new Map()
+    ;[...hutangSupplier, ...pembelian].forEach((x) => {
+      const nama = (x.namaSupplier || '').trim()
+      if (!nama || nama === '-') return
+      const kunci = nama.toUpperCase().replace(/\s+/g, ' ')
+      const ada = per.get(kunci)
+      if (ada) ada.kali += 1
+      else per.set(kunci, { nama, kali: 1 })
+    })
+    return [...per.values()].sort((a, b) => b.kali - a.kali)
+  }, [hutangSupplier, pembelian])
+  const saranSupplier = useMemo(() => {
+    const kata = formHutangSupplier.namaSupplier.trim().toUpperCase()
+    return daftarSupplier
+      .filter((x) => (!kata || x.nama.toUpperCase().includes(kata)) && x.nama.toUpperCase() !== kata)
+      .slice(0, 6)
+  }, [daftarSupplier, formHutangSupplier.namaSupplier])
+  function pilihSaranSupplier(nama) {
+    setFormHutangSupplier((f) => ({ ...f, namaSupplier: nama }))
+    setSaranSupplierAktif(false)
+    inputDeskHutangRef.current?.focus()
+  }
   const detailHutang = detailHutangId ? hutangSupplierUrut.find((h) => h.id === detailHutangId) : null
 
   const dataBulanIni = useMemo(
@@ -398,6 +434,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
       })
       notify('✅ Pengeluaran dicatat!')
       setFormPengeluaran((f) => ({ ...f, deskripsi: '', nominal: '' }))
+      setBukaFormPengeluaran(false)
       setNominalTerakhir(null)
     } catch (err) {
       notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
@@ -454,6 +491,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
       })
       notify('✅ Hutang supplier dicatat!')
       setFormHutangSupplier((f) => ({ ...f, namaSupplier: '', deskripsi: '', nominal: '' }))
+      setBukaFormHutang(false)
     } catch (err) {
       notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
     } finally {
@@ -599,138 +637,183 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
         </details>
         </>)}
         {tabLaporan === 'pengeluaran' && (<>
-        <div style={{ margin: '15px 0', padding: 15, background: '#fdf2f8', borderRadius: 6, border: '1px solid #fbcfe8' }}>
-          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-            <h3 style={{ margin: 0 }}>💸 Pengeluaran Bulan Ini — {labelBulanIni}</h3>
+        <div style={{ margin: '15px 0', padding: 12, background: '#fdf2f8', borderRadius: 6, border: '1px solid #fbcfe8' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+            <h3 style={{ margin: 0 }}>💸 Pengeluaran</h3>
             {onBukaPembelian && (
-              <button type="button" className="btn btn-sm btn-blue" onClick={onBukaPembelian}>
-                🛒 Catat Pembelian Stok
+              <button
+                type="button"
+                onClick={onBukaPembelian}
+                style={{ background: 'none', border: 'none', padding: 0, minHeight: 0, color: '#1d4ed8', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              >
+                🛒 Catat Pembelian ›
               </button>
             )}
           </div>
-          <p style={{ fontSize: 12, color: '#888', margin: '0 0 8px' }}>
-            ⓘ Belanja barang dagangan dicatat di 🛒 Pembelian dan otomatis muncul di tabel ini (baris abu-abu) — nggak perlu dicatat lagi di sini.
-          </p>
-          <form onSubmit={submitPengeluaran} className="row" style={{ alignItems: 'flex-end' }}>
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>Kategori</label>
-              <select value={formPengeluaran.kategori} onChange={(e) => setFormPengeluaran((f) => ({ ...f, kategori: e.target.value }))}>
-                {KATEGORI_INPUT_PENGELUARAN.map((k) => (
-                  <option key={k} value={k}>{k}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field" style={{ flex: '2 1 200px' }}>
-              <label>Deskripsi</label>
-              <div style={{ position: 'relative' }}>
-                <input
-                  ref={inputDeskripsiRef}
-                  value={formPengeluaran.deskripsi}
-                  style={{ paddingRight: 36 }}
-                  onChange={(e) => {
-                    setFormPengeluaran((f) => ({ ...f, deskripsi: e.target.value }))
-                    setSaranDeskripsiAktif(true)
-                    setNominalTerakhir(null)
-                  }}
-                  onFocus={() => setSaranDeskripsiAktif(true)}
-                  onBlur={() => setTimeout(() => setSaranDeskripsiAktif(false), 150)}
-                  placeholder="Listrik, sewa, sabun… (belanja barang dagangan → 🛒 Pembelian)"
-                  autoComplete="off"
-                />
-                {formPengeluaran.deskripsi && (
-                  <button
-                    type="button"
-                    aria-label="Hapus deskripsi"
-                    title="Hapus"
-                    onMouseDown={(e) => e.preventDefault()} // jangan sampai input kehilangan fokus
-                    onClick={() => {
-                      setFormPengeluaran((f) => ({ ...f, deskripsi: '' }))
-                      setNominalTerakhir(null)
-                      inputDeskripsiRef.current?.focus()
-                    }}
-                    style={{
-                      position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
-                      width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
-                      background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
-                    }}
-                  >
-                    ✕
-                  </button>
-                )}
-                {saranDeskripsiAktif && saranDeskripsi.length > 0 && (
-                  <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 280, overflowY: 'auto' }}>
-                    {saranDeskripsi.map((x) => (
-                      <div
-                        key={x.deskripsi}
-                        style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
-                        onMouseDown={() => pilihSaranDeskripsi(x)}
-                      >
-                        {x.deskripsi}
-                        <small style={{ display: 'block', color: '#888' }}>
-                          {x.kategori} · terakhir {formatRupiah(x.nominal)} ({x.tanggal}){x.kali > 1 ? ` · ${x.kali}×` : ''}
-                        </small>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>Nominal (Rp)</label>
-              <input
-                type="number"
-                min="0"
-                value={formPengeluaran.nominal}
-                onChange={(e) => setFormPengeluaran((f) => ({ ...f, nominal: e.target.value }))}
-                placeholder={nominalTerakhir != null ? `terakhir: ${formatRupiah(nominalTerakhir)}` : '0'}
-              />
-            </div>
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>Tanggal</label>
-              <input
-                type="date"
-                value={formPengeluaran.tanggal}
-                onChange={(e) => setFormPengeluaran((f) => ({ ...f, tanggal: e.target.value }))}
-              />
-            </div>
-            <button className="btn btn-sm" type="submit" disabled={savingPengeluaran} style={{ marginBottom: 12 }}>
-              {savingPengeluaran ? 'Menyimpan…' : '➕ Tambah'}
-            </button>
-          </form>
-
-          <div className="row" style={{ gap: 8, margin: '4px 0 8px' }}>
-            <input
-              value={cariPengeluaran}
-              onChange={(e) => setCariPengeluaran(e.target.value)}
-              placeholder="🔍 Cari deskripsi / kategori…"
-              style={{ flex: '2 1 200px' }}
-            />
-            <select
-              value={filterKategoriPengeluaran}
-              onChange={(e) => setFilterKategoriPengeluaran(e.target.value)}
-              style={{ flex: '1 1 140px' }}
-            >
-              <option value="">Semua Kategori</option>
-              {[...KATEGORI_PENGELUARAN, LABEL_PEMBELIAN].map((k) => (
-                <option key={k} value={k}>{k}</option>
-              ))}
-            </select>
-            {pengeluaranDifilter && (
-              <button className="btn btn-sm" type="button" onClick={() => { setCariPengeluaran(''); setFilterKategoriPengeluaran('') }}>
-                ✖ Reset
-              </button>
-            )}
-          </div>
-          {pengeluaranDifilter && (
-            <p style={{ fontSize: 12, color: '#555', margin: '0 0 6px' }}>
-              Hasil: {pengeluaranTampil.length} dari {pengeluaranBulanIni.length + pembelianBulanIni.length} catatan · Jumlah: {formatRupiah(pengeluaranTampil.reduce((s, p) => s + (p.nominal || 0), 0))}
+          <details style={{ fontSize: 12, color: '#888', margin: '0 0 10px' }}>
+            <summary style={{ cursor: 'pointer' }}>ⓘ Belanja barang dagangan → 🛒 Pembelian (bukan di sini)</summary>
+            <p style={{ margin: '4px 0 0' }}>
+              Belanja barang dagangan dicatat di 🛒 Pembelian dan otomatis muncul di daftar ini (baris abu-abu, 🔒) — nggak perlu dicatat lagi di
+              sini. Tanda: {LABEL_PEMBELIAN} · 🚚 Hutang · ⏳ Belum datang · 📥 Data lama. {KATEGORI_BELANJA_STOK} &amp; {LABEL_PEMBELIAN} tidak
+              dipotong dari Laba Bersih (modal barang dipotong waktu barangnya terjual).
             </p>
+          </details>
+          {/* Form input dilipat: tertutup = cuma satu tombol, jadi daftar di bawah langsung kelihatan.
+              Sengaja BUKAN popup — popup + keyboard HP (terutama iPhone) bikin tombol ketutup / layar kepotong.
+              Isian yang belum disimpan tetap ada kalau dilipat (state form di halaman ini). */}
+          {!bukaFormPengeluaran ? (
+            <button type="button" className="btn btn-block" onClick={() => setBukaFormPengeluaran(true)}>
+              ➕ Catat Pengeluaran
+            </button>
+          ) : (
+            <div style={{ background: 'white', border: '1.5px solid #f9a8d4', borderRadius: 10, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <b style={{ fontSize: 15 }}>➕ Catat Pengeluaran</b>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setBukaFormPengeluaran(false)} aria-label="Tutup form">
+                  ✕ Tutup
+                </button>
+              </div>
+              {/* Form ringkas: deskripsi · nominal + tanggal · kategori (chip) + simpan */}
+              <form onSubmit={submitPengeluaran}>
+                <div className="field" style={{ marginBottom: 8 }}>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      ref={inputDeskripsiRef}
+                      autoFocus
+                      value={formPengeluaran.deskripsi}
+                      style={{ paddingRight: 36 }}
+                      onChange={(e) => {
+                        setFormPengeluaran((f) => ({ ...f, deskripsi: e.target.value }))
+                        setSaranDeskripsiAktif(true)
+                        setNominalTerakhir(null)
+                      }}
+                      onFocus={() => setSaranDeskripsiAktif(true)}
+                      onBlur={() => setTimeout(() => setSaranDeskripsiAktif(false), 150)}
+                      placeholder="📝 Deskripsi: listrik, sewa, sabun…"
+                      aria-label="Deskripsi"
+                      autoComplete="off"
+                    />
+                    {formPengeluaran.deskripsi && (
+                      <button
+                        type="button"
+                        aria-label="Hapus deskripsi"
+                        title="Hapus"
+                        onMouseDown={(e) => e.preventDefault()} // jangan sampai input kehilangan fokus
+                        onClick={() => {
+                          setFormPengeluaran((f) => ({ ...f, deskripsi: '' }))
+                          setNominalTerakhir(null)
+                          inputDeskripsiRef.current?.focus()
+                        }}
+                        style={{
+                          position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
+                          width: 26, height: 26, minHeight: 0, padding: 0, border: 'none', borderRadius: '50%',
+                          background: '#e5e7eb', color: '#555', fontSize: 13, lineHeight: '26px', cursor: 'pointer',
+                        }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                    {saranDeskripsiAktif && saranDeskripsi.length > 0 && (
+                      <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 280, overflowY: 'auto' }}>
+                        {saranDeskripsi.map((x) => (
+                          <div
+                            key={x.deskripsi}
+                            style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
+                            // mousedown: cegah kolom deskripsi kehilangan fokus (keyboard bisa ketutup sesaat);
+                            // pilihnya di click — masih dalam ketukan yang sama, jadi focus() ke Nominal jalan di HP
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => pilihSaranDeskripsi(x)}
+                          >
+                            {x.deskripsi}
+                            <small style={{ display: 'block', color: '#888' }}>
+                              {x.kategori} · terakhir {formatRupiah(x.nominal)} ({x.tanggal}){x.kali > 1 ? ` · ${x.kali}×` : ''}
+                            </small>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    ref={inputNominalRef}
+                    aria-label="Nominal (Rp)"
+                    value={formPengeluaran.nominal}
+                    onChange={(e) => setFormPengeluaran((f) => ({ ...f, nominal: e.target.value }))}
+                    placeholder={nominalTerakhir != null ? `terakhir ${formatRupiah(nominalTerakhir)}` : 'Nominal Rp'}
+                    style={{ flex: '1 1 0', minWidth: 0 }}
+                  />
+                  <input
+                    type="date"
+                    aria-label="Tanggal"
+                    value={formPengeluaran.tanggal}
+                    onChange={(e) => setFormPengeluaran((f) => ({ ...f, tanggal: e.target.value }))}
+                    style={{ flex: '0 1 140px', minWidth: 0 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {KATEGORI_INPUT_PENGELUARAN.map((k) => {
+                    const dipilih = formPengeluaran.kategori === k
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        aria-pressed={dipilih}
+                        onClick={() => setFormPengeluaran((f) => ({ ...f, kategori: k }))}
+                        style={{
+                          borderRadius: 999, padding: '4px 8px', minHeight: 34, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap',
+                          border: '1px solid ' + (dipilih ? '#db2777' : '#e5c6d6'), background: dipilih ? '#db2777' : 'white',
+                          color: dipilih ? 'white' : '#831843', fontWeight: dipilih ? 700 : 400,
+                        }}
+                      >
+                        {k}
+                      </button>
+                    )
+                  })}
+                  <button className="btn btn-sm" type="submit" disabled={savingPengeluaran} style={{ marginLeft: 'auto', padding: '6px 10px' }}>
+                    {savingPengeluaran ? 'Menyimpan…' : '💾 Simpan'}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
-          <p style={{ fontSize: 11, color: '#999', margin: '0 0 4px' }}>
-            {LABEL_PEMBELIAN} · 🚚 Hutang · ⏳ Belum datang · 📥 Data lama — baris abu-abu dikelola di 🗂️ Katalog → 🛒 Pembelian
-          </p>
-          <div className="table-scroll" style={{ border: '1px solid #f3d4e4', borderRadius: 8, background: 'white' }}>
+          <div style={{ height: 10 }} />
+          <InputHapus
+            value={cariPengeluaran}
+            onChange={(e) => setCariPengeluaran(e.target.value)}
+            placeholder="🔍 Cari deskripsi…"
+            autoComplete="off"
+          />
+          {/* Filter kategori: satu baris chip (geser kalau sempit). Belanja Stok cuma muncul kalau bulan ini ada. */}
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', margin: '8px 0' }}>
+            {[
+              ['', 'Semua'],
+              ...KATEGORI_PENGELUARAN.filter((k) => k !== KATEGORI_BELANJA_STOK || pengeluaranBulanIni.some((p) => p.kategori === k)).map((k) => [k, k]),
+              [LABEL_PEMBELIAN, LABEL_PEMBELIAN],
+            ].map(([nilai, label]) => {
+              const dipilih = filterKategoriPengeluaran === nilai
+              return (
+                <button
+                  key={nilai || 'semua'}
+                  type="button"
+                  aria-pressed={dipilih}
+                  onClick={() => setFilterKategoriPengeluaran(nilai)}
+                  style={{
+                    flexShrink: 0, whiteSpace: 'nowrap', borderRadius: 999, padding: '4px 12px', minHeight: 32, fontSize: 13, cursor: 'pointer', border: 'none',
+                    background: dipilih ? '#2563eb' : '#eef2f7', color: dipilih ? 'white' : '#334155', fontWeight: dipilih ? 700 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+          <RingkasPengeluaran daftar={pengeluaranTampil} difilter={pengeluaranDifilter} labelPembelian={LABEL_PEMBELIAN} />
+          <div style={{ border: '1px solid #f3d4e4', borderRadius: 8, background: 'white' }}>
             {pengeluaranTampil.length === 0 && (
               <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
                 {pengeluaranDifilter ? '🔍 Tidak ada yang cocok' : '📭 Belum ada pengeluaran bulan ini'}
@@ -813,142 +896,183 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
             })}
           </div>
 
-          <p style={{ marginTop: 10, fontWeight: 700 }}>
-            Total Operasional: {formatRupiah(ringkasanBulanIni.biayaOp)} &nbsp;|&nbsp; Total Maintenance: {formatRupiah(ringkasanBulanIni.biayaMt)}
-            {ringkasanBulanIni.belanjaStokCatatan > 0 && <> &nbsp;|&nbsp; {KATEGORI_BELANJA_STOK}: {formatRupiah(ringkasanBulanIni.belanjaStokCatatan)}</>}
-            {ringkasanBulanIni.belanjaStokPembelian > 0 && <> &nbsp;|&nbsp; {LABEL_PEMBELIAN}: {formatRupiah(ringkasanBulanIni.belanjaStokPembelian)}</>}
-          </p>
-          {ringkasanBulanIni.belanjaStok > 0 && (
-            <p style={{ fontSize: 12, color: '#888', marginTop: -6 }}>
-              ⓘ {KATEGORI_BELANJA_STOK} &amp; {LABEL_PEMBELIAN} tidak dipotong dari Laba Bersih (modal barang dipotong waktu barangnya terjual).
-            </p>
-          )}
         </div>
 
         </>)}
         {tabLaporan === 'hutang' && (<>
-        <div style={{ margin: '15px 0', padding: 15, background: '#fff7ed', borderRadius: 6, border: '1px solid #fed7aa' }}>
-          <h3>🚚 Hutang Supplier</h3>
-          <p style={{ fontSize: 12, color: '#888', marginTop: -6, marginBottom: 10 }}>
-            ⓘ Catat tagihan dari supplier/distributor barang. Beda dari Pengeluaran, catatan Belum Lunas di sini tidak reset tiap bulan — tetap tampil sampai lunas. Bisa dibayar bertahap (dicicil); klik "💰 Bayar" buat catat tiap pembayaran & cetak kwitansi untuk supplier.
-          </p>
-          <form onSubmit={submitHutangSupplier} className="row" style={{ alignItems: 'flex-end' }}>
-            <div className="field" style={{ flex: '1 1 160px' }}>
-              <label>Nama Supplier</label>
-              <input
-                value={formHutangSupplier.namaSupplier}
-                onChange={(e) => setFormHutangSupplier((f) => ({ ...f, namaSupplier: e.target.value }))}
-                placeholder="Contoh: CV Sumber Jaya"
-              />
-            </div>
-            <div className="field" style={{ flex: '2 1 200px' }}>
-              <label>Deskripsi Barang</label>
-              <input
-                value={formHutangSupplier.deskripsi}
-                onChange={(e) => setFormHutangSupplier((f) => ({ ...f, deskripsi: e.target.value }))}
-                placeholder="Contoh: Oli Castrol 20 botol, Ban 5 set"
-              />
-            </div>
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>Nominal (Rp)</label>
-              <input
-                type="number"
-                min="0"
-                value={formHutangSupplier.nominal}
-                onChange={(e) => setFormHutangSupplier((f) => ({ ...f, nominal: e.target.value }))}
-                placeholder="0"
-              />
-            </div>
-            <div className="field" style={{ flex: '1 1 140px' }}>
-              <label>Tanggal</label>
-              <input
-                type="date"
-                value={formHutangSupplier.tanggal}
-                onChange={(e) => setFormHutangSupplier((f) => ({ ...f, tanggal: e.target.value }))}
-              />
-            </div>
-            <button className="btn btn-sm" type="submit" disabled={savingHutangSupplier} style={{ marginBottom: 12 }}>
-              {savingHutangSupplier ? 'Menyimpan…' : '➕ Tambah'}
-            </button>
-          </form>
-
-          <div className="row" style={{ gap: 8, margin: '4px 0 8px' }}>
-            <input
-              value={cariHutang}
-              onChange={(e) => setCariHutang(e.target.value)}
-              placeholder="🔍 Cari supplier / deskripsi…"
-              style={{ flex: '2 1 200px' }}
-            />
-            <select value={filterStatusHutang} onChange={(e) => setFilterStatusHutang(e.target.value)} style={{ flex: '1 1 140px' }}>
-              <option value="">Semua Status</option>
-              <option value="belum">🔴 Belum Lunas</option>
-              <option value="lunas">✅ Lunas</option>
-            </select>
-            {hutangDifilter && (
-              <button className="btn btn-sm" type="button" onClick={() => { setCariHutang(''); setFilterStatusHutang('') }}>
-                ✖ Reset
-              </button>
-            )}
+        <div style={{ margin: '15px 0', padding: 12, background: '#fff7ed', borderRadius: 6, border: '1px solid #fed7aa' }}>
+          {/* Angka terpenting (sisa belum lunas, semua bulan) langsung di judul */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+            <h3 style={{ margin: 0 }}>🚚 Hutang Supplier</h3>
+            <span style={{ fontSize: 13, color: '#9a3412' }}>
+              Belum lunas{' '}
+              <b style={{ fontSize: 16, color: totalHutangBelumLunas > 0 ? '#c00' : '#15803d', whiteSpace: 'nowrap' }}>{formatRupiah(totalHutangBelumLunas)}</b>
+            </span>
           </div>
-          {hutangDifilter && (
-            <p style={{ fontSize: 12, color: '#555', margin: '0 0 6px' }}>
-              Hasil: {hutangTampil.length} dari {hutangSupplierUrut.length} catatan · Sisa belum lunas: {formatRupiah(hutangTampil.filter((h) => !h.lunas).reduce((s, h) => s + h.sisa, 0))}
+          <details style={{ fontSize: 12, color: '#888', margin: '0 0 10px' }}>
+            <summary style={{ cursor: 'pointer' }}>ⓘ Hutang dari 🛒 Pembelian tercatat otomatis</summary>
+            <p style={{ margin: '4px 0 0' }}>
+              Pembelian stok dengan status Hutang otomatis masuk ke sini — nggak perlu dicatat lagi. Catat manual cuma buat tagihan
+              supplier lainnya. Beda dari Pengeluaran, catatan Belum Lunas di sini tidak reset tiap bulan — tetap tampil sampai lunas.
+              Bisa dibayar bertahap (dicicil); ketuk "💰 Bayar" buat catat tiap pembayaran &amp; cetak kwitansi untuk supplier.
             </p>
+          </details>
+
+          {/* Form dilipat (bukan popup — lihat catatan di form Pengeluaran). Isian tetap ada kalau dilipat. */}
+          {!bukaFormHutang ? (
+            <button type="button" className="btn btn-block" onClick={() => setBukaFormHutang(true)}>
+              ➕ Catat Hutang Supplier
+            </button>
+          ) : (
+            <div style={{ background: 'white', border: '1.5px solid #fdba74', borderRadius: 10, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <b style={{ fontSize: 15 }}>➕ Catat Hutang</b>
+                <button type="button" className="btn btn-outline btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={() => setBukaFormHutang(false)} aria-label="Tutup form hutang">
+                  ✕ Tutup
+                </button>
+              </div>
+              <form onSubmit={submitHutangSupplier}>
+                <div style={{ position: 'relative', marginBottom: 8 }}>
+                  <InputHapus
+                    autoFocus
+                    value={formHutangSupplier.namaSupplier}
+                    onChange={(e) => { setFormHutangSupplier((f) => ({ ...f, namaSupplier: e.target.value })); setSaranSupplierAktif(true) }}
+                    onFocus={() => setSaranSupplierAktif(true)}
+                    onBlur={() => setTimeout(() => setSaranSupplierAktif(false), 150)}
+                    placeholder="🏪 Nama supplier"
+                    aria-label="Nama Supplier"
+                    autoComplete="off"
+                  />
+                  {saranSupplierAktif && saranSupplier.length > 0 && (
+                    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: 240, overflowY: 'auto' }}>
+                      {saranSupplier.map((x) => (
+                        <div
+                          key={x.nama}
+                          style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
+                          onMouseDown={(e) => e.preventDefault()} // kolom nggak kehilangan fokus → keyboard HP tetap terbuka
+                          onClick={() => pilihSaranSupplier(x.nama)}
+                        >
+                          🏪 {x.nama}
+                          {x.kali > 1 && <small style={{ color: '#888' }}> · {x.kali}×</small>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <InputHapus
+                  ref={inputDeskHutangRef}
+                  value={formHutangSupplier.deskripsi}
+                  onChange={(e) => setFormHutangSupplier((f) => ({ ...f, deskripsi: e.target.value }))}
+                  placeholder="📝 Barang: Oli Castrol 20 botol, Ban 5 set…"
+                  aria-label="Deskripsi Barang"
+                  autoComplete="off"
+                  gayaBungkus={{ marginBottom: 8 }}
+                />
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    aria-label="Nominal Hutang (Rp)"
+                    value={formHutangSupplier.nominal}
+                    onChange={(e) => setFormHutangSupplier((f) => ({ ...f, nominal: e.target.value }))}
+                    placeholder="Nominal Rp"
+                    style={{ flex: '1 1 0', minWidth: 0 }}
+                  />
+                  <input
+                    type="date"
+                    aria-label="Tanggal Hutang"
+                    value={formHutangSupplier.tanggal}
+                    onChange={(e) => setFormHutangSupplier((f) => ({ ...f, tanggal: e.target.value }))}
+                    style={{ flex: '0 1 140px', minWidth: 0 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button className="btn btn-sm" type="submit" disabled={savingHutangSupplier} style={{ padding: '6px 10px' }}>
+                    {savingHutangSupplier ? 'Menyimpan…' : '💾 Simpan'}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
-          <div className="table-wrap table-scroll">
-            <table style={{ fontSize: 13 }}>
-              <thead>
-                <tr>
-                  <th>Tanggal</th>
-                  <th>Supplier</th>
-                  <th>Deskripsi</th>
-                  <th className="angka">Nominal</th>
-                  <th className="tengah">Status</th>
-                  <th className="tengah">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hutangTampil.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="tengah" style={{ padding: 10, color: '#888' }}>
-                      {hutangDifilter ? '🔍 Tidak ada yang cocok' : '📭 Belum ada catatan hutang supplier'}
-                    </td>
-                  </tr>
-                )}
-                {hutangTampil.map((h) => (
-                  <tr key={h.id} className={!h.lunas ? 'baris-merah' : ''}>
-                    <td>{h.tanggal}</td>
-                    <td>{h.namaSupplier}</td>
-                    <td>{h.deskripsi}</td>
-                    <td className="angka">{formatRupiah(h.nominal)}</td>
-                    <td className="tengah">
-                      {h.lunas ? (
-                        '✅ Lunas'
-                      ) : (
-                        <>
-                          🔴 Belum Lunas
-                          {h.totalDibayar > 0 && <><br /><small>Sisa: {formatRupiah(h.sisa)}</small></>}
-                        </>
-                      )}
-                    </td>
-                    <td className="tengah">
-                      <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                        <button className="btn btn-blue btn-sm" onClick={() => setDetailHutangId(h.id)}>
-                          💰 {h.lunas ? 'Riwayat' : 'Bayar'}
-                        </button>
-                        <button className="btn btn-red btn-sm" onClick={() => hapusHutangSupplierBaris(h)}>
-                          🗑️
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div style={{ height: 10 }} />
+          <InputHapus
+            value={cariHutang}
+            onChange={(e) => setCariHutang(e.target.value)}
+            placeholder="🔍 Cari supplier / barang…"
+            autoComplete="off"
+          />
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', margin: '8px 0' }}>
+            {[
+              ['', 'Semua'],
+              ['belum', '🔴 Belum Lunas'],
+              ['lunas', '✅ Lunas'],
+            ].map(([nilai, label]) => {
+              const dipilih = filterStatusHutang === nilai
+              return (
+                <button
+                  key={nilai || 'semua'}
+                  type="button"
+                  aria-pressed={dipilih}
+                  onClick={() => setFilterStatusHutang(nilai)}
+                  style={{
+                    flexShrink: 0, whiteSpace: 'nowrap', borderRadius: 999, padding: '4px 12px', minHeight: 32, fontSize: 13, cursor: 'pointer', border: 'none',
+                    background: dipilih ? '#2563eb' : '#eef2f7', color: dipilih ? 'white' : '#334155', fontWeight: dipilih ? 700 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+          <div style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: hutangDifilter ? '#1d4ed8' : '#334155' }}>
+            {hutangDifilter ? '🔍 ' : ''}
+            {hutangTampil.length} catatan
+            {hutangTampil.some((h) => !h.lunas) && (
+              <>
+                {' · '}
+                <span style={{ whiteSpace: 'nowrap' }}>sisa {formatRupiah(hutangTampil.filter((h) => !h.lunas).reduce((s, h) => s + h.sisa, 0))}</span>
+              </>
+            )}
           </div>
 
-          <p style={{ marginTop: 10, fontWeight: 700 }}>Total Belum Lunas: {formatRupiah(totalHutangBelumLunas)}</p>
+          <div style={{ border: '1px solid #fed7aa', borderRadius: 8, background: 'white' }}>
+            {hutangTampil.length === 0 && (
+              <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
+                {hutangDifilter ? '🔍 Tidak ada yang cocok' : '📭 Belum ada catatan hutang supplier'}
+              </p>
+            )}
+            {hutangTampil.map((h) => (
+              <KartuPengeluaran
+                key={h.id}
+                deskripsi={h.namaSupplier}
+                nominal={h.nominal}
+                info={
+                  <>
+                    {tglPendek(h.tanggal)} ·{' '}
+                    {h.lunas ? (
+                      <Chip warna="#dcfce7" teks="#15803d">Lunas</Chip>
+                    ) : (
+                      <Chip warna="#fee2e2" teks="#b91c1c">Belum Lunas</Chip>
+                    )}
+                    {!h.lunas && h.totalDibayar > 0 && <b style={{ color: '#b91c1c', whiteSpace: 'nowrap' }}>Sisa {formatRupiah(h.sisa)}</b>}
+                  </>
+                }
+                aksi={
+                  <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    <button className="btn btn-blue btn-sm" style={{ padding: '4px 8px', minHeight: 30 }} onClick={() => setDetailHutangId(h.id)}>
+                      💰 {h.lunas ? 'Riwayat' : 'Bayar'}
+                    </button>
+                    <button className="btn btn-red btn-sm" style={{ padding: '4px 8px', minHeight: 30 }} onClick={() => hapusHutangSupplierBaris(h)} title="Hapus">
+                      🗑️
+                    </button>
+                  </span>
+                }
+                catatan={h.deskripsi ? <div style={{ fontSize: 12, color: '#555', marginTop: 3, overflowWrap: 'anywhere' }}>📦 {h.deskripsi}</div> : null}
+              />
+            ))}
+          </div>
         </div>
 
         </>)}
@@ -963,7 +1087,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
             style={{ width: 110 }}
           />
           <span style={{ fontSize: 12, color: '#888' }}>
-            ⓘ Dipakai untuk hitung potongan telat di tabel Gaji Staf &amp; Uang Saku Magang di bawah.
+            ⓘ Dipakai untuk hitung potongan telat di Gaji Staf &amp; Uang Saku Magang di bawah.
           </span>
         </div>
 
@@ -1157,7 +1281,39 @@ function PilihKategoriChip({ nilai, pilihan, disabled, onUbah }) {
   )
 }
 
-// Satu catatan Pengeluaran / 🛒 Pembelian sebagai kartu 2–3 baris (pengganti tabel 5 kolom yang harus
+// Ringkasan satu baris di atas daftar Pengeluaran: jumlah catatan + total, lalu rincian per kategori.
+// Ikut filter (cari / chip) → waktu difilter, angkanya total hasil filter.
+function RingkasPengeluaran({ daftar, difilter, labelPembelian }) {
+  const total = daftar.reduce((s, p) => s + (p.nominal || 0), 0)
+  const perKategori = {}
+  daftar.forEach((p) => {
+    perKategori[p.kategori] = (perKategori[p.kategori] || 0) + (p.nominal || 0)
+  })
+  const urutan = ['Operasional', 'Maintenance', 'Belanja Stok', labelPembelian]
+  const rincian = urutan.filter((k) => perKategori[k] > 0)
+  return (
+    <div style={{ margin: '0 0 8px', fontSize: 13 }}>
+      <div style={{ fontWeight: 700, color: difilter ? '#1d4ed8' : '#334155' }}>
+        {difilter ? '🔍 ' : ''}
+        {daftar.length} catatan · <span style={{ whiteSpace: 'nowrap' }}>{formatRupiah(total)}</span>
+      </div>
+      {rincian.length > 1 && (
+        <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+          {rincian.map((k, i) => (
+            <span key={k}>
+              {i > 0 && ' · '}
+              <span style={{ whiteSpace: 'nowrap' }}>
+                {k} {formatRupiah(perKategori[k])}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Satu catatan Pengeluaran / 🛒 Pembelian / 🚚 Hutang sebagai kartu 2–3 baris (pengganti tabel 5 kolom yang harus
 // di-scroll ke samping di HP): baris 1 deskripsi + nominal, baris 2 tanggal/kategori + aksi, baris 3 catatan.
 function KartuPengeluaran({ deskripsi, nominal, info, aksi, catatan, abu }) {
   return (
@@ -1438,7 +1594,7 @@ function hitungDaftarUangSakuMagang(staffList, daftarAbsensi, lembur, bulanIni, 
     })
 }
 
-function InputLembur({ nilaiAwal, onSimpan }) {
+function InputLembur({ nilaiAwal, onSimpan, label }) {
   const [nilai, setNilai] = useState(nilaiAwal)
 
   useEffect(() => {
@@ -1452,7 +1608,9 @@ function InputLembur({ nilaiAwal, onSimpan }) {
       value={nilai}
       onChange={(e) => setNilai(e.target.value)}
       onBlur={() => onSimpan(parseFloat(nilai) || 0)}
-      style={{ width: 60, padding: 4, minHeight: 'auto', textAlign: 'right' }}
+      inputMode="decimal"
+      aria-label={label || 'Jam lembur'}
+      style={{ width: 56, padding: '2px 4px', minHeight: 'auto', textAlign: 'right' }}
     />
   )
 }
@@ -1601,104 +1759,69 @@ function TabelGajiStaf({ daftar, bulanIni, labelBulanIni, simpanLembur }) {
     })
   }
 
+  const totalSemua = daftar.reduce((t, s) => t + Math.max(0, s.total), 0)
+
   return (
-    <div style={{ margin: '15px 0', padding: 15, background: '#eef2ff', borderRadius: 6, border: '1px solid #c7d2fe' }}>
-      <h3>🔧 Gaji Staf (Mekanik/Kasir/Lainnya) — {labelBulanIni}</h3>
-      <p style={{ fontSize: 12, color: '#888', marginTop: -6, marginBottom: 8 }}>
-        ⓘ % Bagi Hasil Jasa di Staff cuma dipakai sebagai default saat mekanik kerja solo (maks. 40%). Kalau lebih dari satu mekanik mengerjakan satu transaksi, % masing-masing ditentukan langsung di Transaksi saat itu (total maks. 40% dari nilai jasa transaksi itu).
-      </p>
-      <div className="table-wrap">
-        <table style={{ fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th className="tengah">Aksi</th>
-              <th>Nama</th>
-              <th>Jabatan</th>
-              <th className="angka">Gaji Pokok</th>
-              <th className="tengah">Jasa Dilayani</th>
-              <th className="angka">Bagi Hasil</th>
-              <th className="tengah">Jam Lembur</th>
-              <th className="angka">Nominal Lembur</th>
-              <th className="angka">Potongan</th>
-              <th className="angka">Total Diterima</th>
-            </tr>
-          </thead>
-          <tbody>
-            {daftar.length === 0 && (
-              <tr>
-                <td colSpan={10} className="tengah" style={{ padding: 10, color: '#888' }}>
-                  📭 Belum ada staf aktif (Mekanik/Kasir/Freelance/Lainnya)
-                </td>
-              </tr>
-            )}
-            {daftar.map((s) => (
-              <tr key={s.kode}>
-                <td className="tengah">
-                  <button className="btn btn-blue btn-sm" onClick={() => cetak(s)}>
-                    🖨️
-                  </button>
-                </td>
-                <td>{s.nama}</td>
-                <td>{s.jabatan}</td>
-                <td className="angka">{formatRupiah(s.gajiPokok || 0)}</td>
-                <td className="tengah">
-                  {s.jabatan === 'Kasir' ? '−' : `${s.bagiHasilInfo.jumlahJasa}× (${formatRupiah(s.bagiHasilInfo.nilaiJasa)})`}
-                </td>
-                <td
-                  className="angka"
-                  style={(s.jabatan !== 'Kasir' && s.bagiHasilInfo.rincian.length > 0) ? { cursor: 'pointer', textDecoration: 'underline dotted' } : undefined}
-                  title={(s.jabatan !== 'Kasir' && s.bagiHasilInfo.rincian.length > 0) ? 'Klik untuk lihat rincian' : undefined}
-                  onClick={() => s.jabatan !== 'Kasir' && s.bagiHasilInfo.rincian.length > 0 && setDetailBagiHasil(s)}
-                >
-                  {s.jabatan === 'Kasir' ? (
-                    '−'
-                  ) : (
-                    <>
-                      {formatRupiah(s.bagiHasil)}
-                      {(s.bagiHasilInfo.bagiHasilSolo > 0 || s.bagiHasilInfo.bagiHasilBersama > 0) && (
-                        <div style={{ fontSize: 10, fontWeight: 400, color: '#888' }}>
-                          {s.bagiHasilInfo.bagiHasilSolo > 0 && <div>Solo {s.bagiHasilInfo.jumlahSolo}×: {formatRupiah(s.bagiHasilInfo.bagiHasilSolo)}</div>}
-                          {s.bagiHasilInfo.bagiHasilBersama > 0 && <div>Bersama {s.bagiHasilInfo.jumlahBersama}×: {formatRupiah(s.bagiHasilInfo.bagiHasilBersama)}</div>}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </td>
-                <td className="tengah">
-                  <InputLembur nilaiAwal={s.jamLembur} onSimpan={(v) => ubahLembur(s.kode, v)} />
-                </td>
-                <td className="angka">{formatRupiah(s.lemburNominal)}</td>
-                <td
-                  className="angka merah"
-                  style={(s.potonganTerlambat > 0 || s.potonganMangkir > 0) ? { cursor: 'pointer', textDecoration: 'underline dotted' } : undefined}
-                  title={(s.potonganTerlambat > 0 || s.potonganMangkir > 0) ? 'Klik untuk lihat rincian' : undefined}
-                  onClick={() => (s.potonganTerlambat > 0 || s.potonganMangkir > 0) && setDetailPotongan(s)}
-                >
-                  {formatRupiah(s.potongan)}
-                  {(s.potonganTerlambat > 0 || s.potonganMangkir > 0) && (
-                    <div style={{ fontSize: 10, fontWeight: 400, color: '#888' }}>
-                      {s.potonganTerlambat > 0 && <div>Telat {s.menitTerlambat}mnt: −{formatRupiah(s.potonganTerlambat)}</div>}
-                      {s.potonganMangkir > 0 && <div>Mangkir {s.rekap.tanpaKabar}× : −{formatRupiah(s.potonganMangkir)}</div>}
-                    </div>
-                  )}
-                </td>
-                <td className="angka" style={{ fontWeight: 700 }}>
-                  {formatRupiah(Math.max(0, s.total))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div style={{ margin: '15px 0', padding: 12, background: '#eef2ff', borderRadius: 6, border: '1px solid #c7d2fe' }}>
+      <JudulGaji judul="🔧 Gaji Staf" total={totalSemua} jumlah={daftar.length} />
+      <details style={{ fontSize: 12, color: '#888', margin: '0 0 10px' }}>
+        <summary style={{ cursor: 'pointer' }}>ⓘ Cara hitung (bagi hasil, freelance, denda)</summary>
+        <p style={{ margin: '4px 0 0' }}>
+          • Jasa & Bagi Hasil dihitung otomatis dari Transaksi bulan ini yang mengikutsertakan staf ini sebagai mekanik (tidak berlaku untuk Kasir).
+          Transaksi tanpa mekanik dipilih belum ikut terhitung ke siapa pun.
+          <br />• % Bagi Hasil di Staff cuma default saat mekanik kerja solo (maks. 40%). Kalau dikerjakan berdua+, % masing-masing ditentukan di
+          Transaksi (total maks. 40% dari nilai jasa transaksi itu).
+          <br />• Freelance: dibayar gaji harian × hari hadir (½ hari = setengah), bukan gaji bulanan; tidak kena denda telat/mangkir.
+          <br />• Denda Telat/Mangkir diatur per staf di halaman Staff, dihitung dari "Jam Masuk Standar" di atas.
+          <br />• Ketuk baris yang ada › buat lihat rinciannya.
+        </p>
+      </details>
+      {daftar.length === 0 && <p style={{ color: '#888', margin: 0 }}>📭 Belum ada staf aktif (Mekanik/Kasir/Freelance/Lainnya)</p>}
+      <div style={GRID_KARTU}>
+        {daftar.map((s) => {
+          const freelance = s.jabatan === 'Freelance'
+          const kasir = s.jabatan === 'Kasir'
+          const bh = s.bagiHasilInfo
+          const adaPotongan = s.potonganTerlambat > 0 || s.potonganMangkir > 0
+          const baris = [
+            freelance
+              ? {
+                  label: 'Gaji harian',
+                  sub: `${formatRupiah(s.gajiPokok || 0)} × ${s.rekap.hadir} hari${s.rekap.setengah > 0 ? ` + ${s.rekap.setengah}× ½ hari` : ''}`,
+                  nilai: Math.round((s.gajiPokok || 0) * s.rekap.hadir + (s.gajiPokok || 0) * 0.5 * s.rekap.setengah),
+                }
+              : { label: 'Gaji Pokok', nilai: s.gajiPokok || 0 },
+            !kasir && {
+              tanda: '+',
+              label: 'Bagi Hasil',
+              sub: `${bh.jumlahJasa}× jasa (${formatRupiah(bh.nilaiJasa)})`, // solo/bersama → di rincian (›)
+              nilai: s.bagiHasil,
+              onClick: bh.rincian.length > 0 ? () => setDetailBagiHasil(s) : null,
+            },
+            { tanda: '+', label: 'Lembur', lembur: true, nilai: s.lemburNominal },
+            {
+              tanda: '−',
+              label: 'Potongan',
+              sub: [
+                s.potonganTerlambat > 0 && `Telat ${s.menitTerlambat} mnt: −${formatRupiah(s.potonganTerlambat)}`,
+                s.potonganMangkir > 0 && `Mangkir ${s.rekap.tanpaKabar}×: −${formatRupiah(s.potonganMangkir)}`,
+              ].filter(Boolean).join(' · '),
+              nilai: s.potongan,
+              merah: true,
+              onClick: adaPotongan ? () => setDetailPotongan(s) : null,
+            },
+          ].filter(Boolean)
+          return (
+            <KartuGaji
+              key={s.kode}
+              s={s}
+              baris={baris}
+              onLembur={(v) => ubahLembur(s.kode, v)}
+              onCetak={() => cetak(s)}
+            />
+          )
+        })}
       </div>
-      <p style={{ fontSize: 12, color: '#888', marginTop: 8 }}>
-        ⓘ "Jasa Dilayani" dihitung otomatis dari Transaksi bulan ini yang mengikutsertakan staf ini sebagai mekanik (tidak berlaku untuk Kasir). Transaksi tanpa mekanik dipilih belum ikut terhitung ke siapa pun.
-        <br />
-        ⓘ Freelance: kolom "Gaji Pokok" adalah gaji harian, Total dihitung dari jumlah hari hadir × gaji harian (bukan gaji bulanan tetap).
-        <br />
-        ⓘ Denda Telat/Mangkir diatur per staf di halaman Staff, dihitung dari "Jam Masuk Standar" di atas. Klik nominal Potongan untuk lihat rincian per hari. Freelance dikecualikan dari denda ini (lihat poin di atas).
-        <br />
-        ⓘ Klik nominal Bagi Hasil untuk lihat rincian jasa & pembagian per transaksi.
-      </p>
       {detailPotongan && <ModalDetailPotongan s={detailPotongan} onClose={() => setDetailPotongan(null)} />}
       {detailBagiHasil && <ModalDetailBagiHasil s={detailBagiHasil} onClose={() => setDetailBagiHasil(null)} />}
     </div>
@@ -1735,72 +1858,107 @@ function TabelUangSakuMagang({ daftar, bulanIni, labelBulanIni, simpanLembur }) 
     })
   }
 
+  const totalSemua = daftar.reduce((t, s) => t + Math.max(0, s.total), 0)
+
   return (
-    <div style={{ margin: '15px 0', padding: 15, background: '#f0fdf4', borderRadius: 6, border: '1px solid #bbf7d0' }}>
-      <h3>🧑‍🎓 Uang Saku Magang — {labelBulanIni}</h3>
-      <div className="table-wrap">
-        <table style={{ fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th className="tengah">Aksi</th>
-              <th>Nama</th>
-              <th>Mulai</th>
-              <th>Selesai</th>
-              <th className="angka">Uang Makan</th>
-              <th className="angka">Uang Bensin</th>
-              <th className="tengah">Jam Lembur</th>
-              <th className="angka">Nominal Lembur</th>
-              <th className="angka">Potongan</th>
-              <th className="angka">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {daftar.length === 0 && (
-              <tr>
-                <td colSpan={10} className="tengah" style={{ padding: 10, color: '#888' }}>
-                  📭 Belum ada staf magang aktif
-                </td>
-              </tr>
-            )}
-            {daftar.map((s) => (
-              <tr key={s.kode}>
-                <td className="tengah">
-                  <button className="btn btn-blue btn-sm" onClick={() => cetak(s)}>
-                    🖨️
-                  </button>
-                </td>
-                <td>{s.nama}</td>
-                <td>{s.tanggalMulai || '—'}</td>
-                <td>{s.tanggalKeluar || '—'}</td>
-                <td className="angka">{formatRupiah(s.uangMakan || 0)}</td>
-                <td className="angka">{formatRupiah(s.uangBensin || 0)}</td>
-                <td className="tengah">
-                  <InputLembur nilaiAwal={s.jamLembur} onSimpan={(v) => ubahLembur(s.kode, v)} />
-                </td>
-                <td className="angka">{formatRupiah(s.lemburNominal)}</td>
-                <td
-                  className="angka merah"
-                  style={(s.potonganTerlambat > 0 || s.potonganMangkir > 0) ? { cursor: 'pointer', textDecoration: 'underline dotted' } : undefined}
-                  title={(s.potonganTerlambat > 0 || s.potonganMangkir > 0) ? 'Klik untuk lihat rincian' : undefined}
-                  onClick={() => (s.potonganTerlambat > 0 || s.potonganMangkir > 0) && setDetailPotongan(s)}
-                >
-                  {formatRupiah(s.potongan)}
-                  {(s.potonganTerlambat > 0 || s.potonganMangkir > 0) && (
-                    <div style={{ fontSize: 10, fontWeight: 400, color: '#888' }}>
-                      {s.potonganTerlambat > 0 && <div>Telat {s.menitTerlambat}mnt: −{formatRupiah(s.potonganTerlambat)}</div>}
-                      {s.potonganMangkir > 0 && <div>Mangkir {s.rekap.tanpaKabar}× : −{formatRupiah(s.potonganMangkir)}</div>}
-                    </div>
-                  )}
-                </td>
-                <td className="angka" style={{ fontWeight: 700 }}>
-                  {formatRupiah(Math.max(0, s.total))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div style={{ margin: '15px 0', padding: 12, background: '#f0fdf4', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+      <JudulGaji judul="🧑‍🎓 Uang Saku Magang" total={totalSemua} jumlah={daftar.length} />
+      {daftar.length === 0 && <p style={{ color: '#888', margin: 0 }}>📭 Belum ada staf magang aktif</p>}
+      <div style={GRID_KARTU}>
+        {daftar.map((s) => {
+          const adaPotongan = s.potonganTerlambat > 0 || s.potonganMangkir > 0
+          const baris = [
+            { label: 'Uang Makan', nilai: s.uangMakan || 0 },
+            { tanda: '+', label: 'Uang Bensin', nilai: s.uangBensin || 0 },
+            { tanda: '+', label: 'Lembur', lembur: true, nilai: s.lemburNominal },
+            {
+              tanda: '−',
+              label: 'Potongan',
+              sub: [
+                s.potonganTerlambat > 0 && `Telat ${s.menitTerlambat} mnt: −${formatRupiah(s.potonganTerlambat)}`,
+                s.potonganMangkir > 0 && `Mangkir ${s.rekap.tanpaKabar}×: −${formatRupiah(s.potonganMangkir)}`,
+              ].filter(Boolean).join(' · '),
+              nilai: s.potongan,
+              merah: true,
+              onClick: adaPotongan ? () => setDetailPotongan(s) : null,
+            },
+          ]
+          const periode = s.tanggalMulai || s.tanggalKeluar ? `${s.tanggalMulai ? tglPendek(s.tanggalMulai) : '…'} – ${s.tanggalKeluar ? tglPendek(s.tanggalKeluar) : '…'}` : ''
+          return (
+            <KartuGaji
+              key={s.kode}
+              s={{ ...s, jabatan: periode ? `Magang · ${periode}` : 'Magang' }}
+              baris={baris}
+              onLembur={(v) => ubahLembur(s.kode, v)}
+              onCetak={() => cetak(s)}
+            />
+          )
+        })}
       </div>
       {detailPotongan && <ModalDetailPotongan s={detailPotongan} onClose={() => setDetailPotongan(null)} />}
+    </div>
+  )
+}
+
+// Judul kotak gaji + total yang harus dibayar bulan ini
+function JudulGaji({ judul, total, jumlah }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+      <h3 style={{ margin: 0 }}>{judul}</h3>
+      {jumlah > 0 && (
+        <span style={{ fontSize: 13, color: '#475569' }}>
+          {jumlah} orang · <b style={{ fontSize: 16, color: '#0f172a', whiteSpace: 'nowrap' }}>{formatRupiah(total)}</b>
+        </span>
+      )}
+    </div>
+  )
+}
+
+// Satu staf = satu kartu ala slip gaji: total di judul, rincian dibaca dari atas ke bawah (+ / −).
+// baris: [{ tanda, label, sub, nilai, merah, onClick, lembur }] — lembur: ada kolom jam lembur.
+function KartuGaji({ s, baris, onLembur, onCetak }) {
+  return (
+    <div style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: '10px 12px', background: 'white', minWidth: 0 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <b style={{ fontSize: 15 }}>{s.nama}</b> <span style={{ color: '#888', fontSize: 12 }}>· {s.jabatan}</span>
+        </span>
+        <b style={{ fontSize: 16, color: '#1d4ed8', whiteSpace: 'nowrap' }}>{formatRupiah(Math.max(0, s.total))}</b>
+      </div>
+      <div style={{ marginTop: 6, fontSize: 13 }}>
+        {baris.map((x) => {
+          const bisa = !!x.onClick
+          return (
+            <div
+              key={x.label}
+              onClick={x.onClick || undefined}
+              role={bisa ? 'button' : undefined}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0', borderTop: '1px dashed #eef0f3', cursor: bisa ? 'pointer' : undefined }}
+            >
+              <span style={{ width: 12, color: '#94a3b8', textAlign: 'center', flexShrink: 0 }}>{x.tanda || ''}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                {x.label}
+                {x.lembur && (
+                  <span onClick={(e) => e.stopPropagation()} style={{ marginLeft: 6, whiteSpace: 'nowrap', color: '#64748b', fontSize: 12 }}>
+                    <InputLembur nilaiAwal={s.jamLembur} onSimpan={onLembur} label={'Jam lembur ' + s.nama} /> jam × {formatRupiah(s.uangLemburPerJam || 10000)}
+                  </span>
+                )}
+                {x.sub && <div style={{ fontSize: 11, color: '#888' }}>{x.sub}</div>}
+              </span>
+              <span style={{ whiteSpace: 'nowrap', color: x.merah && x.nilai > 0 ? '#c00' : x.nilai ? '#334155' : '#bbb', fontWeight: 600 }}>
+                {x.merah && x.nilai > 0 ? '−' : ''}
+                {formatRupiah(x.nilai || 0)}
+                {bisa && <span style={{ color: '#2563eb', marginLeft: 3 }}>›</span>}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+        <button className="btn btn-blue btn-sm" style={{ padding: '4px 10px', minHeight: 32 }} onClick={onCetak}>
+          🖨️ Slip
+        </button>
+      </div>
     </div>
   )
 }
@@ -1813,7 +1971,8 @@ function InputInvestorNama({ nilaiAwal, onSimpan }) {
       onChange={(e) => setNilai(e.target.value)}
       onBlur={() => { if (nilai.trim() && nilai !== nilaiAwal) onSimpan(nilai) }}
       placeholder="Nama Investor"
-      style={{ minWidth: 120 }}
+      aria-label="Nama investor"
+      style={{ flex: 1, minWidth: 0, padding: '4px 8px', minHeight: 32, fontWeight: 600 }}
     />
   )
 }
@@ -1831,7 +1990,9 @@ function InputInvestorPersen({ nilaiAwal, onSimpan }) {
         const v = parseFloat(nilai) || 0
         if (v !== nilaiAwal) onSimpan(v)
       }}
-      style={{ width: 70 }}
+      inputMode="decimal"
+      aria-label="Persen investor"
+      style={GAYA_PERSEN}
     />
   )
 }
@@ -1872,6 +2033,7 @@ function PembagianLabaBersih({
       await tambahInvestor({ nama: namaBaru.trim(), persen: parseFloat(persenBaru) || 0 })
       setNamaBaru('')
       setPersenBaru('')
+      return true
     } catch (err) {
       notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
     } finally {
@@ -1915,115 +2077,145 @@ function PembagianLabaBersih({
     })
   }
 
+  const [bukaTambah, setBukaTambah] = useState(false)
+  const nominal = (persen) => Math.round((labaBersih * (persen || 0)) / 100)
+  const lebih = totalPersenSemua > 100
+  const sisa = 100 - totalPersenSemua
+  // Bagian bar: pemilik · tiap investor · cadangan · sisa (abu). Kelebihan >100% → bar diskalakan ke total.
+  const skala = Math.max(100, totalPersenSemua) || 100
+  const bagianBar = [
+    { k: 'pemilik', persen: persenPemilik, warna: '#2563eb', judul: 'Pemilik' },
+    ...investorList.map((inv, i) => ({ k: 'inv' + inv.id, persen: inv.persen || 0, warna: ['#f59e0b', '#fbbf24', '#d97706', '#fcd34d'][i % 4], judul: inv.nama })),
+    { k: 'cadangan', persen: persenCadangan, warna: '#10b981', judul: 'Cadangan' },
+    ...(sisa > 0 ? [{ k: 'sisa', persen: sisa, warna: '#e5e7eb', judul: 'Belum dibagi' }] : []),
+  ].filter((x) => x.persen > 0)
+
+  async function submitTambahLaluTutup(e) {
+    if (await submitTambah(e)) setBukaTambah(false) // gagal / nama kosong → form tetap terbuka
+  }
+
   return (
-    <div style={{ margin: '15px 0', padding: 15, background: '#fefce8', borderRadius: 6, border: '1px solid #fde68a' }}>
-      <h3>💰 Pembagian Laba Bersih — {labelBulanIni}</h3>
-      <p style={{ fontSize: 12, color: '#888', marginTop: -6, marginBottom: 10 }}>
-        ⓘ Dasar pembagian: Laba Bersih {formatRupiah(labaBersih)} (lihat "✅ Laba Bersih" di Ringkasan Bulan Ini).
-      </p>
+    <div style={{ margin: '15px 0', padding: 12, background: '#fefce8', borderRadius: 6, border: '1px solid #fde68a' }}>
+      <h3 style={{ margin: '0 0 8px' }}>💰 Pembagian Laba</h3>
 
-      <h4 style={{ margin: '8px 0' }}>👤 Bagian Pemilik</h4>
-      <div className="row" style={{ alignItems: 'center' }}>
-        <label>Persentase Pemilik:</label>
-        <input
-          type="number"
-          min="0"
-          max="100"
-          value={persenPemilik}
-          onChange={(e) => onUbahPersenPemilik(parseInt(e.target.value, 10) || 0)}
-          onBlur={onSimpanSetting}
-          style={{ width: 70 }}
-        />
-        <span>% — Nominal: <strong>{formatRupiah(nominalPemilik)}</strong></span>
-      </div>
-
-      <h4 style={{ margin: '15px 0 8px' }}>🤝 Daftar Investor</h4>
-      <div className="table-wrap">
-        <table style={{ fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th>Nama Investor</th>
-              <th className="tengah">% Bagian</th>
-              <th className="angka">Nominal</th>
-              <th className="tengah">Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {investorList.length === 0 && (
-              <tr>
-                <td colSpan={4} className="tengah" style={{ padding: 10, color: '#888' }}>
-                  📭 Belum ada investor
-                </td>
-              </tr>
-            )}
-            {investorList.map((inv) => (
-              <tr key={inv.id}>
-                <td>
-                  <InputInvestorNama nilaiAwal={inv.nama} onSimpan={(v) => ubahNama(inv, v)} />
-                </td>
-                <td className="tengah">
-                  <InputInvestorPersen nilaiAwal={inv.persen || 0} onSimpan={(v) => ubahPersen(inv, v)} />
-                </td>
-                <td className="angka">{formatRupiah(Math.round((labaBersih * (inv.persen || 0)) / 100))}</td>
-                <td className="tengah">
-                  <div className="row" style={{ flexWrap: 'nowrap', gap: 4, justifyContent: 'center' }}>
-                    <button className="btn btn-blue btn-sm" onClick={() => cetak(inv)} title="Cetak Slip A4">🖨️</button>
-                    <button className="btn btn-red btn-sm" onClick={() => hapus(inv)}>🗑️</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot style={{ fontWeight: 700, background: '#f5f5f5' }}>
-            <tr>
-              <td>Total Investor</td>
-              <td className="tengah">{totalPersenInvestor}%</td>
-              <td className="angka">{formatRupiah(totalNominalInvestor)}</td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <form onSubmit={submitTambah} className="row" style={{ alignItems: 'flex-end' }}>
-        <div className="field" style={{ flex: '2 1 160px' }}>
-          <label>Nama Investor Baru</label>
-          <input value={namaBaru} onChange={(e) => setNamaBaru(e.target.value)} placeholder="Nama Investor" />
+      {/* Dasar pembagian + cek 100% langsung di atas */}
+      <div style={{ background: 'white', border: '1px solid #fde68a', borderRadius: 10, padding: '10px 12px', marginBottom: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, color: '#475569' }}>✅ Laba Bersih {labelBulanIni}</span>
+          <b style={{ fontSize: 18 }}>{formatRupiah(labaBersih)}</b>
         </div>
-        <div className="field" style={{ flex: '1 1 100px' }}>
-          <label>% Bagian</label>
-          <input type="number" min="0" max="100" value={persenBaru} onChange={(e) => setPersenBaru(e.target.value)} placeholder="0" />
+        {labaBersih <= 0 && <div style={{ fontSize: 12, color: '#92400e', marginTop: 2 }}>ⓘ Bulan ini belum ada laba untuk dibagi.</div>}
+        <div style={{ display: 'flex', height: 12, borderRadius: 999, overflow: 'hidden', margin: '8px 0 6px', background: '#f1f5f9' }} aria-hidden="true">
+          {bagianBar.map((x) => (
+            <div key={x.k} title={`${x.judul} ${x.persen}%`} style={{ width: (x.persen / skala) * 100 + '%', background: x.warna }} />
+          ))}
         </div>
-        <button className="btn btn-sm" type="submit" disabled={saving} style={{ marginBottom: 12 }}>
-          {saving ? 'Menyimpan…' : '➕ Tambah Investor'}
-        </button>
-      </form>
-
-      <h4 style={{ margin: '15px 0 8px' }}>📦 Dana Cadangan / Lainnya</h4>
-      <div className="row" style={{ alignItems: 'center' }}>
-        <label>Persentase Dana Cadangan:</label>
-        <input
-          type="number"
-          min="0"
-          max="100"
-          value={persenCadangan}
-          onChange={(e) => onUbahPersenCadangan(parseInt(e.target.value, 10) || 0)}
-          onBlur={onSimpanSetting}
-          style={{ width: 70 }}
-        />
-        <span>% — Nominal: <strong>{formatRupiah(nominalCadangan)}</strong></span>
+        <div style={{ fontSize: 13, fontWeight: 700, color: lebih ? '#c00' : sisa > 0 ? '#b45309' : '#15803d' }}>
+          {lebih ? `⚠️ Kelebihan ${-sisa}% — total ${totalPersenSemua}%` : sisa > 0 ? `⚠️ Sisa ${sisa}% belum dibagi` : '✅ Pas 100%'}
+        </div>
       </div>
 
-      <div
-        style={{
-          marginTop: 15,
-          padding: 10,
-          background: seimbang ? '#e8f5e9' : '#fff3cd',
-          borderRadius: 6,
-          fontWeight: 700,
-        }}
-      >
-        {seimbang ? '✅' : '⚠️'} Keseimbangan: Total {totalPersenSemua}% | Sisa {100 - totalPersenSemua}%
+      {/* Semua penerima dalam satu daftar, bentuknya sama */}
+      <div style={{ border: '1px solid #fde68a', borderRadius: 10, background: 'white' }}>
+        <BarisPenerima
+          ikon="👤"
+          nama={<b>Pemilik</b>}
+          persen={
+            <input
+              type="number"
+              min="0"
+              max="100"
+              inputMode="decimal"
+              aria-label="Persen pemilik"
+              value={persenPemilik}
+              onChange={(e) => onUbahPersenPemilik(parseInt(e.target.value, 10) || 0)}
+              onBlur={onSimpanSetting}
+              style={GAYA_PERSEN}
+            />
+          }
+          nominal={nominalPemilik}
+        />
+        {investorList.map((inv) => (
+          <BarisPenerima
+            key={inv.id}
+            ikon="🤝"
+            nama={<InputInvestorNama nilaiAwal={inv.nama} onSimpan={(v) => ubahNama(inv, v)} />}
+            persen={<InputInvestorPersen nilaiAwal={inv.persen || 0} onSimpan={(v) => ubahPersen(inv, v)} />}
+            nominal={nominal(inv.persen)}
+            aksi={
+              <>
+                <button className="btn btn-blue btn-sm" style={{ padding: '4px 8px', minHeight: 30 }} onClick={() => cetak(inv)} title="Cetak Slip A4">🖨️</button>
+                <button className="btn btn-red btn-sm" style={{ padding: '4px 8px', minHeight: 30 }} onClick={() => hapus(inv)} title="Hapus investor">🗑️</button>
+              </>
+            }
+          />
+        ))}
+        <BarisPenerima
+          ikon="📦"
+          nama={<b>Dana Cadangan</b>}
+          persen={
+            <input
+              type="number"
+              min="0"
+              max="100"
+              inputMode="decimal"
+              aria-label="Persen dana cadangan"
+              value={persenCadangan}
+              onChange={(e) => onUbahPersenCadangan(parseInt(e.target.value, 10) || 0)}
+              onBlur={onSimpanSetting}
+              style={GAYA_PERSEN}
+            />
+          }
+          nominal={nominalCadangan}
+          akhir
+        />
+      </div>
+      {investorList.length > 1 && (
+        <div style={{ fontSize: 12, color: '#64748b', textAlign: 'right', marginTop: 4 }}>
+          Total investor: {totalPersenInvestor}% · <b>{formatRupiah(totalNominalInvestor)}</b>
+        </div>
+      )}
+
+      {/* Tambah investor: dilipat (jarang dipakai) */}
+      <div style={{ marginTop: 10 }}>
+        {!bukaTambah ? (
+          <button type="button" className="btn btn-sm" style={{ background: 'white', color: '#1d4ed8', border: '1.5px solid #93c5fd' }} onClick={() => setBukaTambah(true)}>
+            ➕ Tambah Investor
+          </button>
+        ) : (
+          <form onSubmit={submitTambahLaluTutup} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', background: 'white', border: '1.5px solid #fcd34d', borderRadius: 10, padding: 10 }}>
+            <input autoFocus value={namaBaru} onChange={(e) => setNamaBaru(e.target.value)} placeholder="🤝 Nama investor" aria-label="Nama investor baru" style={{ flex: '1 1 140px', minWidth: 0 }} />
+            <span style={{ whiteSpace: 'nowrap' }}>
+              <input type="number" min="0" max="100" inputMode="decimal" value={persenBaru} onChange={(e) => setPersenBaru(e.target.value)} placeholder="0" aria-label="Persen investor baru" style={GAYA_PERSEN} /> %
+            </span>
+            <button className="btn btn-sm" type="submit" disabled={saving} style={{ padding: '6px 10px' }}>
+              {saving ? 'Menyimpan…' : '💾 Simpan'}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setBukaTambah(false)} aria-label="Batal tambah investor">✕</button>
+          </form>
+        )}
+      </div>
+      <p style={{ fontSize: 11, color: '#94a3b8', margin: '8px 0 0' }}>ⓘ Persentase berlaku untuk semua bulan.</p>
+    </div>
+  )
+}
+
+const GAYA_PERSEN = { width: 56, padding: '4px 6px', minHeight: 32, textAlign: 'right' }
+
+// Satu penerima laba: baris 1 nama + nominal, baris 2 kolom % + aksi
+function BarisPenerima({ ikon, nama, persen, nominal, aksi, akhir }) {
+  return (
+    <div style={{ padding: '8px 10px', borderBottom: akhir ? 'none' : '1px solid #fef3c7' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+          <span>{ikon}</span>
+          {nama}
+        </span>
+        <b style={{ whiteSpace: 'nowrap', fontSize: 15 }}>{formatRupiah(nominal)}</b>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4, paddingLeft: 26 }}>
+        <span style={{ whiteSpace: 'nowrap', fontSize: 13, color: '#475569' }}>{persen} %</span>
+        {aksi && <span style={{ display: 'flex', gap: 4 }}>{aksi}</span>}
       </div>
     </div>
   )
@@ -2070,8 +2262,11 @@ function KotakPilihBulan({ bulan, onChange, tab, onTab }) {
           ))}
         </div>
       </div>
+      {/* Hutang Supplier nggak ikut bulan (tampil sampai lunas) → di tab itu keterangannya beda */}
       <p style={{ fontSize: 12, color: '#888', margin: '6px 0 12px', textAlign: 'center' }}>
-        ⓘ Semua angka di halaman ini ikut bulan yang dipilih di atas.
+        {tab === 'hutang'
+          ? 'ⓘ Hutang tidak ikut bulan — tampil sampai lunas.'
+          : 'ⓘ Semua angka di sini ikut bulan di atas.'}
       </p>
     </>
   )
