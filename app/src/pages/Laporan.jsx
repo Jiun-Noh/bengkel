@@ -573,7 +573,7 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
       <KotakPilihBulan bulan={bulanDipilih} onChange={setBulanDipilih} tab={tabLaporan} onTab={gantiTabLaporan} />
       <div className="card">
         {tabLaporan === 'ringkasan' && (<>
-        <h2>📈 Penjualan — {labelBulanIni}</h2>
+        <h2>📈 Penjualan</h2>
 
         <div className="summary-grid">
           <KartuKpi
@@ -1108,9 +1108,9 @@ function LaporanIsi({ pengaturan, riwayat, simpanPengaturan, onBukaPembelian }) 
         </>)}
         {tabLaporan === 'ringkasan' && (<>
         <div style={{ margin: '15px 0', padding: 15, background: '#fff8e1', borderRadius: 6 }}>
-          <h3>📈 Ringkasan Bulan Ini — {labelBulanIni}</h3>
+          <h3>📈 Ringkasan</h3>
           <p style={{ fontSize: 12, color: '#888', marginTop: -8, marginBottom: 10 }}>
-            ⓘ Semua angka di kartu ini untuk bulan yang dipilih di atas. Total Omset = Total Semua Bayar di 🛒 Transaksi (bulan itu).
+            ⓘ Omset = Total Bayar di 🛒 Transaksi.
           </p>
           {(() => {
             const r = ringkasanBulanIni

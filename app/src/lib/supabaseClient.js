@@ -1,8 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
+import { fetchDipantau } from './pantauTulis'
 
 export const db = createClient(
   import.meta.env.VITE_SUPABASE_URL,
   import.meta.env.VITE_SUPABASE_ANON_KEY,
+  // fetchDipantau = fetch biasa + menghitung simpan/ubah/hapus yang sedang jalan (→ IndikatorSimpan)
+  { global: { fetch: fetchDipantau } },
 )
 
 // Supabase membatasi hasil select ke maksimal 1000 baris per query secara default.

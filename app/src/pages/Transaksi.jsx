@@ -8,7 +8,8 @@ import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
 import { cetakNota } from '../lib/cetakNota'
-import { linkWhatsApp, teksNotaWA } from '../lib/whatsapp'
+import { linkWhatsApp, rapikanHP, teksNotaWA } from '../lib/whatsapp'
+import { mulaiSesiSimpan } from '../lib/pantauTulis'
 import Modal from '../components/common/Modal'
 import AksiPemilik from '../components/common/AksiPemilik'
 import FilterPeriode, { labelPeriode } from '../components/common/FilterPeriode'
@@ -131,7 +132,7 @@ export default function TransaksiPage() {
       // private mode / penyimpanan penuh — draft cuma nggak tersimpan, transaksi tetap jalan
     }
   }, [form, keranjang, keranjangJasa, keranjangMekanik, poinDigunakan])
-  const [saranAktif, setSaranAktif] = useState(null) // 'nama' | 'plat' | null
+  const [saranAktif, setSaranAktif] = useState(null) // 'nama' | 'plat' | 'motor' | null
   const [saranBarangAktif, setSaranBarangAktif] = useState(false)
   const [saranJasaAktif, setSaranJasaAktif] = useState(false)
   const [saranMekanikAktif, setSaranMekanikAktif] = useState(false)
@@ -193,25 +194,107 @@ export default function TransaksiPage() {
       if (!isPelangganUmum(r.namaPelanggan)) {
         const ada = daftar.find((x) => x.nama === r.namaPelanggan && x.plat === r.platKendaraan)
         // riwayat sudah terurut dari yang terbaru, jadi kecocokan pertama = kunjungan terakhir pelanggan ini.
-        if (!ada) daftar.push({ nama: r.namaPelanggan, plat: r.platKendaraan, motor: r.jenisMotor, nomorHP: r.nomorHP, kunjunganTerakhir: r.tgl })
+        if (!ada) daftar.push({ nama: r.namaPelanggan || '', plat: r.platKendaraan || '', motor: r.jenisMotor || '', nomorHP: r.nomorHP, kunjunganTerakhir: r.tgl })
       }
     })
     return daftar
   }, [riwayat])
 
+  // Saran di kolom NAMA: satu baris per pelanggan (No. HP sama = orang yang sama), motornya digabung.
+  // Tanpa No. HP → nggak bisa tahu orangnya sama, jadi tetap per nama + plat (seperti dulu).
+  const daftarPelangganPerOrang = useMemo(() => {
+    const perKunci = new Map()
+    riwayat.forEach((r) => {
+      if (isPelangganUmum(r.namaPelanggan)) return
+      const hp = rapikanHP(r.nomorHP)
+      const plat = r.platKendaraan && r.platKendaraan !== '-' ? r.platKendaraan : ''
+      const kunci = hp.length >= 8 ? 'hp:' + hp : 'np:' + (r.namaPelanggan || '') + '|' + kunciPlat(plat)
+      let p = perKunci.get(kunci)
+      // riwayat terurut dari yang terbaru → kecocokan pertama = data terbaru pelanggan ini.
+      if (!p) {
+        p = { kunci, nama: r.namaPelanggan || '', nomorHP: hp.length >= 8 ? r.nomorHP : '', semuaNama: new Set(), motor: [], kunjunganTerakhir: r.tgl }
+        perKunci.set(kunci, p)
+      }
+      p.semuaNama.add((r.namaPelanggan || '').toUpperCase())
+      if (plat && !p.motor.some((m) => kunciPlat(m.plat) === kunciPlat(plat))) {
+        p.motor.push({ plat, motor: r.jenisMotor && r.jenisMotor !== '-' ? r.jenisMotor : '' })
+      }
+    })
+    return [...perKunci.values()]
+  }, [riwayat])
+
+  // No. HP yang "sudah tenang" = isi kolom HP setelah berhenti mengetik sebentar (JEDA_KETIK_HP).
+  // Semua yang muncul/berubah DI SEKITAR kolom HP (daftar saran, tombol motor, isi otomatis nama)
+  // ikut nilai ini, bukan per ketukan: di iPhone, kalau tampilan di dekat kolom berubah tepat saat
+  // tombol angka ditekan, keyboard bisa bingung → angka terakhir hilang & angka baru nggak masuk.
+  const [hpTenang, setHpTenang] = useState(form.nomorHP)
+  useEffect(() => {
+    if (form.nomorHP === hpTenang) return undefined
+    const t = setTimeout(() => setHpTenang(form.nomorHP), JEDA_KETIK_HP)
+    return () => clearTimeout(t)
+  }, [form.nomorHP, hpTenang])
+
+  // Motor-motor milik pelanggan dengan No. HP ini (dari riwayat, terbaru dulu, satu per plat).
+  // Ada motor tercatat → muncul tombol pilih motor (+ "Motor lain") di bawah No. HP.
+  const motorPelanggan = useMemo(() => daftarMotorDariHP(riwayat, hpTenang), [riwayat, hpTenang])
+
   const riwayatPelangganAktif = useMemo(() => {
     const nama = form.namaPelanggan.trim()
-    const plat = form.platKendaraan.trim().toUpperCase()
+    const plat = kunciPlat(form.platKendaraan)
     if (!nama || !plat || isPelangganUmum(nama)) return []
-    return riwayat.filter((r) => r.namaPelanggan === nama && r.platKendaraan === plat).slice(0, 3)
+    // Plat dibandingkan tanpa spasi & huruf besar-kecil (data lama bisa "dk 1234ab")
+    return riwayat.filter((r) => r.namaPelanggan === nama && kunciPlat(r.platKendaraan) === plat).slice(0, 3)
   }, [riwayat, form.namaPelanggan, form.platKendaraan])
 
+  // Jenis motor yang pernah dicatat, paling sering dulu → saran di kolom Jenis Motor (biar penulisannya seragam).
+  const daftarJenisMotor = useMemo(() => {
+    const kali = {}
+    riwayat.forEach((r) => {
+      const m = (r.jenisMotor || '').trim().toUpperCase()
+      if (m && m !== '-') kali[m] = (kali[m] || 0) + 1
+    })
+    return Object.keys(kali).sort((a, b) => kali[b] - kali[a])
+  }, [riwayat])
+
+  const saranMotor = useMemo(() => {
+    if (saranAktif !== 'motor') return []
+    const kata = form.jenisMotor.trim().toUpperCase()
+    if (!kata) return []
+    return daftarJenisMotor.filter((m) => m.includes(kata) && m !== kata).slice(0, 6)
+  }, [saranAktif, form.jenisMotor, daftarJenisMotor])
+
+  // Saran di kolom PLAT = cari pelanggan lewat plat — cuma kalau pelanggannya belum diisi (nama & HP kosong).
+  // Pelanggan sudah ada → yang diketik itu motornya, jangan tawarkan pelanggan lain (bisa tertimpa).
   const saranList = useMemo(() => {
-    if (!saranAktif) return []
-    const kata = (saranAktif === 'nama' ? form.namaPelanggan : form.platKendaraan).trim().toUpperCase()
+    if (saranAktif !== 'plat' || form.namaPelanggan.trim() || form.nomorHP.trim()) return []
+    const kata = form.platKendaraan.trim().toUpperCase()
     if (kata.length < 2) return []
-    return daftarPelanggan.filter((p) => (saranAktif === 'nama' ? p.nama : p.plat).toUpperCase().includes(kata))
-  }, [saranAktif, form.namaPelanggan, form.platKendaraan, daftarPelanggan])
+    return daftarPelanggan.filter((p) => p.plat.toUpperCase().includes(kata))
+  }, [saranAktif, form.platKendaraan, form.namaPelanggan, form.nomorHP, daftarPelanggan])
+
+  // Saran di kolom NO. HP: pelanggan yang nomornya memuat angka yang diketik (min. 4 angka).
+  // Nomornya sudah persis cocok → nggak perlu daftar lagi (sudah terisi otomatis).
+  const saranHP = useMemo(() => {
+    if (saranAktif !== 'hp') return []
+    const angka = hpTenang.replace(/\D/g, '')
+    if (angka.length < 4) return []
+    const baku = rapikanHP(hpTenang)
+    if (daftarPelangganPerOrang.some((p) => p.kunci === 'hp:' + baku)) return []
+    return daftarPelangganPerOrang
+      .filter((p) => {
+        if (!p.nomorHP) return false
+        const n = rapikanHP(p.nomorHP)
+        return n.includes(angka) || n.includes(baku)
+      })
+      .slice(0, 8)
+  }, [saranAktif, hpTenang, daftarPelangganPerOrang])
+
+  const saranNama = useMemo(() => {
+    if (saranAktif !== 'nama') return []
+    const kata = form.namaPelanggan.trim().toUpperCase()
+    if (kata.length < 2) return []
+    return daftarPelangganPerOrang.filter((p) => [...p.semuaNama].some((n) => n.includes(kata)))
+  }, [saranAktif, form.namaPelanggan, daftarPelangganPerOrang])
 
   const saranBarang = useMemo(() => {
     if (!saranBarangAktif) return []
@@ -257,6 +340,20 @@ export default function TransaksiPage() {
     return jasaList.filter((j) => j.nama.toUpperCase().includes(kata)).slice(0, 8)
   }, [saranJasaAktif, jasaCari, jasaList])
 
+  // Pilih dari saran NAMA: isi nama + No. HP. Motor: 1 → langsung terisi; 2+ → dipilih lewat tombol motor.
+  function pilihPelangganOrang(p) {
+    const satu = p.motor.length === 1 ? p.motor[0] : null
+    setForm((f) => ({
+      ...f,
+      namaPelanggan: p.nama,
+      nomorHP: p.nomorHP || f.nomorHP,
+      platKendaraan: satu ? satu.plat : p.motor.length > 1 ? '' : f.platKendaraan,
+      jenisMotor: satu ? satu.motor : p.motor.length > 1 ? '' : f.jenisMotor,
+    }))
+    if (p.nomorHP) setHpTenang(p.nomorHP) // dipilih, bukan diketik → tombol motor langsung muncul
+    setSaranAktif(null)
+  }
+
   function pilihPelanggan(p) {
     setForm((f) => ({
       ...f,
@@ -265,24 +362,34 @@ export default function TransaksiPage() {
       jenisMotor: p.motor,
       nomorHP: p.nomorHP && p.nomorHP !== '-' ? p.nomorHP : f.nomorHP,
     }))
+    if (p.nomorHP && p.nomorHP !== '-') setHpTenang(p.nomorHP)
     setSaranAktif(null)
   }
 
+  // Ketik No. HP: per ketukan cuma menyimpan angkanya. Daftar saran (saranHP) & isi otomatis di bawah
+  // menunggu hpTenang. Isi otomatis cuma kalau nomornya PERSIS sama dengan pelanggan yang tercatat
+  // (4 angka awal "0812…" cocok ke banyak orang): nama (kalau masih kosong) + motornya kalau cuma satu.
   function isiDariHP(hp) {
     setForm((f) => ({ ...f, nomorHP: hp }))
-    const kata = hp.trim().replace(/\D/g, '')
-    if (kata.length < 4) return
-    const ditemukan = riwayat.find((r) => (r.nomorHP || '').replace(/\D/g, '').includes(kata))
-    if (ditemukan) {
-      setForm((f) => ({
-        ...f,
-        nomorHP: hp,
-        namaPelanggan: f.namaPelanggan.trim() ? f.namaPelanggan : ditemukan.namaPelanggan,
-        platKendaraan: f.platKendaraan.trim() ? f.platKendaraan : ditemukan.platKendaraan,
-        jenisMotor: f.jenisMotor.trim() ? f.jenisMotor : ditemukan.jenisMotor,
-      }))
-    }
   }
+
+  useEffect(() => {
+    const nomor = rapikanHP(hpTenang)
+    if (nomor.length < 8) return
+    const persis = daftarPelangganPerOrang.find((p) => p.kunci === 'hp:' + nomor)
+    if (!persis) return
+    const satu = persis.motor.length === 1 ? persis.motor[0] : null
+    setForm((f) => {
+      if (rapikanHP(f.nomorHP) !== nomor) return f // keburu diubah lagi
+      const isiMotor = satu && !f.platKendaraan.trim()
+      const nama = f.namaPelanggan.trim() ? f.namaPelanggan : persis.nama
+      if (nama === f.namaPelanggan && !isiMotor) return f
+      return { ...f, namaPelanggan: nama, platKendaraan: isiMotor ? satu.plat : f.platKendaraan, jenisMotor: isiMotor ? satu.motor : f.jenisMotor }
+    })
+    // Sengaja cuma saat nomornya berubah (bukan tiap riwayat dimuat ulang) — kalau nama/plat sudah
+    // dihapus manual, jangan diisi lagi diam-diam.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hpTenang])
 
   // Jasa paling sering 30 hari terakhir → tombol cepat di atas kolom cari jasa (cuma yang masih ada di katalog).
   const jasaCepat = useMemo(() => {
@@ -429,6 +536,7 @@ export default function TransaksiPage() {
 
   function resetSemua() {
     setForm(FORM_KOSONG)
+    setHpTenang('')
     setKeranjang([])
     setKodeJual('')
     setKeranjangJasa([])
@@ -438,6 +546,11 @@ export default function TransaksiPage() {
     setMekanikCari('')
     setPoinDigunakan('')
     setInfoDraft(null)
+  }
+
+  // Tombol 🗑️ Kosongkan (atas & bawah) — pakai konfirmasi, biar isian panjang nggak hilang karena kepencet.
+  async function kosongkanDenganKonfirmasi() {
+    if (await confirm('Kosongkan semua isian?\n(pelanggan, jasa, barang, mekanik)')) resetSemua()
   }
 
   async function selesaikanTransaksi() {
@@ -461,6 +574,13 @@ export default function TransaksiPage() {
       notify(`⚠️ Total % Bagi Hasil Mekanik (${totalPersenMekanik}%) melebihi batas maksimal ${MAX_PERSEN_MEKANIK}%!`, 'error')
       return
     }
+    // Pelanggan punya motor tercatat tapi plat kosong → biasanya lupa pilih motor. Tanya (bukan blokir:
+    // beli barang tanpa bawa motor tetap boleh).
+    // Pakai nomor yang sekarang (bukan hpTenang) — bisa saja Simpan ditekan sesaat setelah mengetik nomor.
+    if (daftarMotorDariHP(riwayat, form.nomorHP).length > 0 && !form.platKendaraan.trim()) {
+      const ok = await confirm('🏍️ Motor belum dipilih.\n\nSimpan tanpa plat motor?\n(Mau pilih motor dulu: tekan Batal.)')
+      if (!ok) return
+    }
     // Uang dibayarkan kurang → tanya dulu, biar nggak kesimpan "Belum Lunas" gara-gara lupa isi
     if (sisaCart > 0) {
       const ok = await confirm(
@@ -478,7 +598,7 @@ export default function TransaksiPage() {
 
       const totalModal = keranjang.reduce((s, i) => s + i.hargaPokok * i.jumlah, 0)
       const totalLabaBrg = keranjang.reduce((s, i) => s + i.laba, 0)
-      const nomorHPBersih = form.nomorHP.trim() || '-'
+      const nomorHPBersih = rapikanHP(form.nomorHP) || '-' // bentuk baku (kunci poin) — lihat rapikanHP
 
       const hasilRiwayat = await tambahRiwayat({
         tgl: waktuSekarang(),
@@ -584,6 +704,16 @@ export default function TransaksiPage() {
         : '⚠️ Hapus riwayat ini?',
     )
     if (!ok) return
+    // Bar "Menyimpan…" & penghalang ketukan sejak awal (langkah pertama cuma baca poin)
+    const selesai = mulaiSesiSimpan()
+    try {
+      await hapusLangkah(r, items)
+    } finally {
+      selesai()
+    }
+  }
+
+  async function hapusLangkah(r, items) {
     try {
       await batalkanPoinUntukRiwayat(r.id)
       await hapusRiwayat(r.id)
@@ -659,7 +789,22 @@ export default function TransaksiPage() {
           </div>
         )}
 
-        <h3 style={{ fontSize: 15, marginTop: 0 }}>👤 Data Pelanggan</h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+          <h3 style={{ fontSize: 15, margin: 0 }}>👤 Data Pelanggan</h3>
+          {/* Salah isi di awal? Nggak perlu gulir ke bawah — cuma muncul kalau sudah ada isian */}
+          {/* Selalu ada tapi disembunyikan waktu kosong (bukan ditambahkan saat huruf pertama diketik —
+              perubahan tampilan tepat saat mengetik bisa bikin keyboard iPhone kehilangan huruf) */}
+          <button
+            className="btn btn-sm"
+            type="button"
+            style={{ background: 'white', color: '#dc2626', border: '1px solid #fca5a5', fontSize: 12, padding: '4px 12px', minHeight: 32, visibility: adaDraft ? 'visible' : 'hidden' }}
+            onClick={kosongkanDenganKonfirmasi}
+            disabled={!adaDraft}
+            aria-hidden={!adaDraft}
+          >
+            🗑️ Kosongkan
+          </button>
+        </div>
         <div className="field" style={{ position: 'relative' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <label style={{ margin: 0 }}>Nama Pelanggan</label>
@@ -667,7 +812,7 @@ export default function TransaksiPage() {
               type="button"
               className="btn btn-sm"
               style={{
-                padding: '2px 10px', minHeight: 28, fontSize: 12, borderRadius: 999,
+                padding: '4px 12px', minHeight: 32, fontSize: 12, borderRadius: 999,
                 background: form.namaPelanggan === NAMA_UMUM ? '#2563eb' : '#eef2f7', color: form.namaPelanggan === NAMA_UMUM ? 'white' : '#334155',
               }}
               onClick={() => setForm((f) => ({ ...f, namaPelanggan: NAMA_UMUM }))}
@@ -681,15 +826,31 @@ export default function TransaksiPage() {
             onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
             placeholder="Nama Pelanggan"
           />
-          {saranAktif === 'nama' && saranList.length > 0 && (
-            <SaranBox saranList={saranList} onPilih={pilihPelanggan} />
-          )}
+          {saranNama.length > 0 && <SaranPelanggan daftar={saranNama} onPilih={pilihPelangganOrang} />}
         </div>
-        <div className="field">
+        <div className="field" style={{ position: 'relative' }}>
           <label>Nomor HP</label>
           {/* Pelanggan buru-buru? Cukup Nomor HP — poin tetap tercatat walau nama kosong */}
-          <InputHapus value={form.nomorHP} onChange={(e) => isiDariHP(e.target.value)} placeholder="📱 Nomor HP / WhatsApp" inputMode="tel" />
+          <InputHapus
+            value={form.nomorHP}
+            onChange={(e) => { isiDariHP(e.target.value); setSaranAktif('hp') }}
+            onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
+            placeholder="📱 No. HP / cari 4 angka"
+            inputMode="tel"
+            // Autofill browser (nomor HP milik sendiri yang tersimpan di HP) bisa ikut campur & bikin
+            // angka yang diketik hilang — daftar saran pelanggan sudah kita sediakan sendiri.
+            autoComplete="off"
+          />
+          {saranHP.length > 0 && <SaranPelanggan daftar={saranHP} onPilih={pilihPelangganOrang} />}
         </div>
+        {motorPelanggan.length > 0 && (
+          <PilihMotor
+            key={rapikanHP(hpTenang)}
+            daftar={motorPelanggan}
+            platSekarang={form.platKendaraan}
+            onPilih={(m) => setForm((f) => ({ ...f, platKendaraan: m ? m.plat : '', jenisMotor: m ? m.motor : '' }))}
+          />
+        )}
         {/* Plat & motor pendek → sebaris */}
         <div className="row" style={{ alignItems: 'flex-start' }}>
         <div className="field" style={{ position: 'relative', flex: '1 1 130px' }}>
@@ -698,24 +859,47 @@ export default function TransaksiPage() {
             value={form.platKendaraan}
             onChange={(e) => { setForm((f) => ({ ...f, platKendaraan: e.target.value.toUpperCase() })); setSaranAktif('plat') }}
             onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
-            placeholder="DK 1234 AB"
+            // Pelanggan belum diisi → kolom plat = cari pelanggan (cukup angkanya). Sudah diisi → contoh format.
+            placeholder={form.namaPelanggan.trim() || form.nomorHP.trim() ? 'DK 1234 AB' : '🔍 Cari 1234'}
+            autoCapitalize="characters" autoCorrect="off" spellCheck={false}
           />
           {saranAktif === 'plat' && saranList.length > 0 && (
             <SaranBox saranList={saranList} onPilih={pilihPelanggan} />
           )}
         </div>
-        <div className="field" style={{ flex: '1 1 130px' }}>
+        <div className="field" style={{ position: 'relative', flex: '1 1 130px' }}>
           <label>Jenis Motor</label>
-          <InputHapus value={form.jenisMotor} onChange={(e) => setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() }))} placeholder="HONDA BEAT" />
+          <InputHapus
+            value={form.jenisMotor}
+            onChange={(e) => { setForm((f) => ({ ...f, jenisMotor: e.target.value.toUpperCase() })); setSaranAktif('motor') }}
+            onBlur={() => setTimeout(() => setSaranAktif(null), 150)}
+            placeholder="HONDA BEAT"
+            autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+          />
+          {saranMotor.length > 0 && (
+            <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
+              {saranMotor.map((m) => (
+                <div
+                  key={m}
+                  style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
+                  onMouseDown={() => { setForm((f) => ({ ...f, jenisMotor: m })); setSaranAktif(null) }}
+                >
+                  {m}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
         </div>
 
         {riwayatPelangganAktif.length > 0 && (
           <div style={{ margin: '0 0 12px', padding: 10, background: '#fff8e1', borderRadius: 6, fontSize: 12 }}>
-            <strong>🕐 Riwayat Kunjungan Terakhir Pelanggan Ini:</strong>
             {form.nomorHP.trim() && (
-              <div style={{ marginTop: 4, fontWeight: 700 }}>🎁 Saldo Poin: {saldoPoin}</div>
+              <div style={{ marginBottom: 6, fontWeight: 700 }}>
+                🎁 Saldo poin pelanggan: {saldoPoin} <span style={{ fontWeight: 400, color: '#78716c' }}>(semua motor)</span>
+              </div>
             )}
+            <strong>🕐 Kunjungan terakhir motor {form.platKendaraan.trim().toUpperCase()}:</strong>
             {riwayatPelangganAktif.map((r) => {
               const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'
               return (
@@ -1030,7 +1214,7 @@ export default function TransaksiPage() {
               className="btn btn-sm"
               type="button"
               style={{ marginLeft: 'auto', background: 'white', color: '#dc2626', border: '1px solid #fca5a5', fontSize: 13 }}
-              onClick={resetSemua}
+              onClick={kosongkanDenganKonfirmasi}
             >
               🗑️ Kosongkan
             </button>
@@ -1174,7 +1358,8 @@ export default function TransaksiPage() {
           pemilik={profil?.peran === 'pemilik'}
           poinSudahMasuk={poinLedger.some((l) => l.riwayatId === editRiwayat.id && l.jenis === 'earn')}
           onClose={() => setEditId(null)}
-          onKlaimPoin={async (hpBaru, namaBaru) => {
+          onKlaimPoin={async (hpMentah, namaBaru) => {
+            const hpBaru = rapikanHP(hpMentah)
             const lunas = (editRiwayat.sisaBayar || 0) <= 0
             const kolom = { nomor_hp: hpBaru }
             if (namaBaru && isPelangganUmum(editRiwayat.namaPelanggan)) kolom.nama_pelanggan = namaBaru
@@ -1203,7 +1388,8 @@ export default function TransaksiPage() {
               notify('❌ Gagal menyimpan ke cloud: ' + err.message, 'error')
             }
           }}
-          onSimpanPelanggan={async (kolom) => {
+          onSimpanPelanggan={async (kolomMentah) => {
+            const kolom = { ...kolomMentah, nomor_hp: rapikanHP(kolomMentah.nomor_hp) || '-' }
             try {
               await ubahRiwayat(editRiwayat.id, kolom)
               notify('✅ Data berhasil diubah!')
@@ -1231,6 +1417,79 @@ export default function TransaksiPage() {
 // Pilih langsung di mousedown (kolom ketik lepas fokus → keyboard menutup). Sengaja TIDAK pakai trik
 // "cegah mousedown + pilih di click" — di halaman ini bikin kolom berikutnya kadang nggak bisa diketik.
 const TINGGI_SARAN = 200
+
+// Berhenti mengetik No. HP selama ini → baru daftar saran / tombol motor / isi otomatis muncul.
+const JEDA_KETIK_HP = 400
+
+const kunciPlat = (plat) => (plat || '').replace(/\s+/g, '').toUpperCase()
+
+// Daftar motor (plat unik) dari riwayat pelanggan dengan No. HP ini — terbaru dulu.
+function daftarMotorDariHP(riwayat, hp) {
+  const nomor = rapikanHP(hp)
+  if (nomor.length < 8) return []
+  const hasil = []
+  const sudah = new Set()
+  riwayat.forEach((r) => {
+    const k = kunciPlat(r.platKendaraan)
+    if (!k || k === '-' || sudah.has(k) || rapikanHP(r.nomorHP) !== nomor) return
+    sudah.add(k)
+    hasil.push({ plat: r.platKendaraan, motor: r.jenisMotor && r.jenisMotor !== '-' ? r.jenisMotor : '' })
+  })
+  return hasil
+}
+
+// Motor pelanggan ini → ketuk motor yang dibawa hari ini (plat & jenis motor langsung terisi).
+// 1 motor: sudah terisi otomatis, tombolnya cuma buat ganti ke "Motor lain". 2+ motor: wajib pilih.
+function PilihMotor({ daftar, platSekarang, onPilih }) {
+  const aktif = kunciPlat(platSekarang)
+  const [pilihLain, setPilihLain] = useState(false) // "Motor lain" diketuk (plat masih kosong pun tetap kelihatan terpilih)
+  const chip = (dipilih) => ({
+    border: '1px solid ' + (dipilih ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
+    background: dipilih ? '#dbeafe' : 'white', color: '#1e293b', fontSize: 13, cursor: 'pointer', maxWidth: '100%',
+    fontWeight: dipilih ? 700 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  })
+  const motorBaru = aktif ? !daftar.some((m) => kunciPlat(m.plat) === aktif) : pilihLain
+  return (
+    <div style={{ margin: '-4px 0 12px' }}>
+      <div style={{ fontSize: 12, color: '#555', marginBottom: 6 }}>
+        {daftar.length > 1 ? `🏍️ Punya ${daftar.length} motor — yang dibawa hari ini?` : '🏍️ Motor pelanggan ini:'}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {daftar.map((m) => {
+          const dipilih = kunciPlat(m.plat) === aktif
+          return (
+            <button key={m.plat} type="button" aria-pressed={dipilih} style={chip(dipilih)} onClick={() => { setPilihLain(false); onPilih(m) }}>
+              {dipilih ? '✓ ' : ''}{m.plat}{m.motor && <span style={{ color: '#64748b', fontWeight: 400 }}> · {m.motor}</span>}
+            </button>
+          )
+        })}
+        <button type="button" aria-pressed={motorBaru} style={chip(motorBaru)} onClick={() => { setPilihLain(true); onPilih(null) }}>
+          {motorBaru ? '✓ ' : '＋ '}Motor lain
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// Saran kolom Nama — satu baris per pelanggan, motornya digabung.
+function SaranPelanggan({ daftar, onPilih }) {
+  return (
+    <div style={{ position: 'absolute', zIndex: 5, background: 'white', border: '1px solid #ddd', borderRadius: 8, width: '100%', marginTop: 4, boxShadow: '0 4px 10px rgba(0,0,0,0.1)', maxHeight: TINGGI_SARAN, overflowY: 'auto' }}>
+      {daftar.map((p) => (
+        <div key={p.kunci} style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }} onMouseDown={() => onPilih(p)}>
+          <b>{p.nama}</b>{p.nomorHP && <span style={{ color: '#64748b' }}> · 📱 {p.nomorHP}</span>}
+          <br />
+          <small style={{ color: '#888' }}>
+            {p.motor.length === 0 ? '🏍️ -' : p.motor.length === 1
+              ? `🏍️ ${p.motor[0].plat}${p.motor[0].motor ? ' · ' + p.motor[0].motor : ''}`
+              : `🏍️ ${p.motor.length} motor: ${p.motor.map((m) => m.plat).join(', ')}`}
+            {' · terakhir '}{(p.kunjunganTerakhir || '').split(' ')[0]}
+          </small>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function SaranBox({ saranList, onPilih }) {
   return (
@@ -1447,8 +1706,8 @@ function EditRiwayatModal({ data, pemilik, poinSudahMasuk, onClose, onSimpanPela
       {bukaPelanggan && (
       <div style={{ paddingTop: 8 }}>
       <div className="field"><label>Nama Pelanggan</label><input value={nama} onChange={(e) => setNama(e.target.value)} /></div>
-      <div className="field"><label>Nomor Plat</label><input value={plat} onChange={(e) => setPlat(e.target.value)} /></div>
-      <div className="field"><label>Jenis Motor</label><input value={motor} onChange={(e) => setMotor(e.target.value)} /></div>
+      <div className="field"><label>Nomor Plat</label><input value={plat} onChange={(e) => setPlat(e.target.value.toUpperCase())} autoCapitalize="characters" autoCorrect="off" spellCheck={false} /></div>
+      <div className="field"><label>Jenis Motor</label><input value={motor} onChange={(e) => setMotor(e.target.value.toUpperCase())} autoCapitalize="characters" autoCorrect="off" spellCheck={false} /></div>
       <div className="field">
         <label>Nomor HP</label>
         {/* No. HP = kunci poin pelanggan, jadi cuma pemilik yang boleh ubah */}

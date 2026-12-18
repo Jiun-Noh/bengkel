@@ -37,7 +37,8 @@ export function UIProvider({ children }) {
 
       {confirmState && <KunciScroll />}
       {confirmState && (
-        <div className="modal-backdrop" onClick={() => handleConfirmResult(false)}>
+        // zIndex di atas penghalang IndikatorSimpan — dialog konfirmasi harus selalu bisa dijawab
+        <div className="modal-backdrop" style={{ zIndex: 10002 }} onClick={() => handleConfirmResult(false)}>
           <div className="modal-box" style={{ maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
             <p style={{ whiteSpace: 'pre-line', marginBottom: 20 }}>{confirmState.message}</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App.jsx'
 import { AuthProvider } from './contexts/AuthContext.jsx'
 import { UIProvider } from './contexts/UIContext.jsx'
+import IndikatorSimpan from './components/common/IndikatorSimpan.jsx'
 import './index.css'
 import './lib/perilakuInput.js' // perilaku kolom isian di semua halaman (pilih-semua angka, mode ngetik di HP)
 
@@ -23,6 +24,7 @@ createRoot(document.getElementById('root')).render(
         <AuthProvider>
           <App />
         </AuthProvider>
+        <IndikatorSimpan />
       </UIProvider>
     </QueryClientProvider>
   </StrictMode>,

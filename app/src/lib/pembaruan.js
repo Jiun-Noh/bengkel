@@ -7,6 +7,20 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-18',
+    tanggal: '18 Desember 2026',
+    item: [
+      { teks: '💡 Cara cepat cari pelanggan: ketik ANGKA PLAT saja di kolom Nomor Plat (mis. 1234). Nggak ketemu → tanya 4 angka No. HP, ketik di kolom No. HP. Nama paling akhir (banyak yang sama).' },
+      { teks: '🏍️ Pelanggan punya motor lebih dari satu? Di bawah No. HP muncul tombol motornya — ketuk motor yang dibawa hari ini (plat & jenis motor langsung terisi). Motor baru → ＋ Motor lain. Kalau lupa pilih motor, ada pertanyaan dulu sebelum disimpan.' },
+      { teks: '🔎 Cari pelanggan lebih rapi: saran Nama cukup satu baris per orang (semua motornya kelihatan). Ketik No. HP → muncul daftar pelanggan yang cocok (nggak lagi langsung terisi pelanggan yang salah).' },
+      { teks: '🎁 Poin tetap satu saldo per No. HP, walau nomornya ditulis beda (0812-…, +62 812…, 812…). Saldo poin & kunjungan terakhir per motor tampil di kotak kuning.' },
+      { teks: '✍️ Jenis Motor ada saran dari yang pernah dicatat (penulisan jadi seragam). Plat & Jenis Motor otomatis huruf besar, juga di Ubah Transaksi.' },
+      { teks: '🗑️ Tombol Kosongkan sekarang juga ada di paling atas form, dan selalu tanya dulu sebelum menghapus semua isian.' },
+      { teks: '⏳ Waktu menyimpan / mengubah / menghapus, muncul "Menyimpan…" sampai selesai, dan layar nggak bisa diketuk dulu — biar tombol nggak kepencet dua kali saat internet lambat.' },
+      { teks: '📈 Laporan: judul Penjualan & Ringkasan nggak pakai nama bulan lagi (bulannya sudah ada di atas).', untuk: 'pemilik' },
+    ],
+  },
+  {
     versi: '2026-12-17',
     tanggal: '17 Desember 2026',
     item: [

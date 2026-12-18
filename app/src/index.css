@@ -507,3 +507,28 @@ table.tabel-ringkas td.angka {
 /* <details> tanpa segitiga bawaan (Safari butuh ::-webkit-details-marker) */
 summary.tanpa-penanda { list-style: none; }
 summary.tanpa-penanda::-webkit-details-marker { display: none; }
+
+/* IndikatorSimpan: bar tipis bergerak di paling atas selama simpan/ubah/hapus ke cloud */
+.bar-simpan {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 10001;
+  overflow: hidden;
+  background: rgba(37, 99, 235, 0.2);
+}
+.bar-simpan::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background: #2563eb;
+  animation: bar-simpan-jalan 1.1s ease-in-out infinite;
+}
+@keyframes bar-simpan-jalan {
+  from { left: -40%; }
+  to { left: 100%; }
+}

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ambilSemuaBaris, db } from '../lib/supabaseClient'
+import { rapikanHP } from '../lib/whatsapp'
 
 export const RUPIAH_PER_KELIPATAN_POIN = 50000
 export const POIN_PER_KELIPATAN = 2
@@ -30,9 +31,10 @@ export function usePoinLedgerQuery(enabled) {
 
 // Saldo poin yang masih berlaku (belum kadaluarsa) buat satu nomor HP.
 export function hitungSaldoPoin(ledger, nomorHP, tanggalAcuanISO) {
-  if (!nomorHP || nomorHP === '-') return 0
+  const hp = rapikanHP(nomorHP)
+  if (!hp) return 0
   return ledger
-    .filter((l) => l.nomorHP === nomorHP && l.jenis === 'earn' && l.kadaluarsa >= tanggalAcuanISO)
+    .filter((l) => rapikanHP(l.nomorHP) === hp && l.jenis === 'earn' && l.kadaluarsa >= tanggalAcuanISO)
     .reduce((s, l) => s + (l.sisa || 0), 0)
 }
 
@@ -61,7 +63,7 @@ export function usePoinMutations() {
   async function insertEarn({ nomorHP, nama, tanggalISO, riwayatId, poinBaru }) {
     if (poinBaru <= 0) return
     const { error } = await db.from('poin_ledger').insert({
-      nomor_hp: nomorHP,
+      nomor_hp: rapikanHP(nomorHP),
       nama,
       tanggal: tanggalISO,
       jenis: 'earn',
@@ -77,8 +79,9 @@ export function usePoinMutations() {
   // ini selalu terjadi langsung, terlepas dari status lunas. Poin BARU cuma didapat kalau
   // `sudahLunas` true (transaksi ini langsung lunas saat dibuat); kalau belum lunas, poinnya
   // baru diberikan nanti lewat earnPoinSaatLunas() pas pelunasan bikin sisa bayar jadi 0.
-  async function prosesPoin({ nomorHP, nama, tanggalISO, riwayatId, poinDigunakan, totalBayarSetelahDiskon, sudahLunas }) {
-    if (!nomorHP || nomorHP === '-') return
+  async function prosesPoin({ nomorHP: hpMentah, nama, tanggalISO, riwayatId, poinDigunakan, totalBayarSetelahDiskon, sudahLunas }) {
+    const nomorHP = rapikanHP(hpMentah) // bentuk baku — sama dengan yang tersimpan di poin_ledger
+    if (!nomorHP) return
 
     if (poinDigunakan > 0) {
       const { data: batchAktif, error: errAmbil } = await db
@@ -122,7 +125,7 @@ export function usePoinMutations() {
   // buat PERTAMA KALInya — baru di sinilah poin yang tadinya cuma "berpotensi" (dihitung dari
   // totalBayar transaksi, sudah tersimpan di riwayat.poin_didapat) benar-benar dikreditkan.
   async function earnPoinSaatLunas({ nomorHP, nama, tanggalISO, riwayatId, totalBayarSetelahDiskon }) {
-    if (!nomorHP || nomorHP === '-') return
+    if (!rapikanHP(nomorHP)) return
     await insertEarn({ nomorHP, nama, tanggalISO, riwayatId, poinBaru: hitungPoinDidapat(totalBayarSetelahDiskon) })
     await invalidate()
   }
