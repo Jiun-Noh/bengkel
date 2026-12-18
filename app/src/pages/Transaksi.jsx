@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useBarangQuery, useBarangMutations } from '../hooks/useBarang'
 import { useJasaQuery } from '../hooks/useJasa'
 import { useRiwayatQuery, useRiwayatMutations } from '../hooks/useRiwayat'
@@ -137,6 +138,11 @@ export default function TransaksiPage() {
   const [saranJasaAktif, setSaranJasaAktif] = useState(false)
   const [saranMekanikAktif, setSaranMekanikAktif] = useState(false)
   const [saving, setSaving] = useState(false)
+  const queryClient = useQueryClient()
+  // Percobaan simpan terakhir yang GAGAL: { sidik, id }. Kalau Simpan ditekan lagi dengan isian yang sama,
+  // id yang sama dipakai ulang → kalau ternyata baris sudah masuk (koneksi putus setelah tersimpan),
+  // database menolak insert kedua dan transaksinya nggak dobel.
+  const percobaanSimpan = useRef(null)
   const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
   // Halaman dipecah 2 tab: input transaksi baru & riwayat. Tiap masuk Transaksi mulai dari Input.
@@ -591,60 +597,97 @@ export default function TransaksiPage() {
     }
 
     setSaving(true)
+    const totalModal = keranjang.reduce((s, i) => s + i.hargaPokok * i.jumlah, 0)
+    const totalLabaBrg = keranjang.reduce((s, i) => s + i.laba, 0)
+    const nomorHPBersih = rapikanHP(form.nomorHP) || '-' // bentuk baku (kunci poin) — lihat rapikanHP
+    const isiRiwayat = {
+      nama_pelanggan: form.namaPelanggan.trim() || '-',
+      nomor_hp: nomorHPBersih,
+      plat_kendaraan: form.platKendaraan.trim() || '-',
+      jenis_motor: form.jenisMotor.trim().toUpperCase() || '-',
+      nama_jasa: keranjangJasa.map((j) => j.nama).join(', '),
+      nama_mekanik: keranjangMekanik.map((m) => m.nama).join(', ') || '-',
+      mekanik_items: keranjangMekanik.map((m) => ({ nama: m.nama, persen: parseFloat(m.persen) || 0 })),
+      biaya_jasa: totalJasaCart,
+      jasa_items: JSON.parse(JSON.stringify(keranjangJasa)),
+      items: JSON.parse(JSON.stringify(keranjang)),
+      total_barang: totalBrgCart,
+      modal_keluar: totalModal,
+      laba_barang: totalLabaBrg,
+      total_bayar: totalBayarBersih,
+      cara_bayar: form.caraBayar,
+      uangdibayarkan: dpNum,
+      sisa_bayar: sisaCart,
+      poin_didapat: poinAkanDidapat,
+      poin_digunakan: poinDigunakanNum,
+      diskon_poin: diskonPoin,
+    }
+    const sidik = JSON.stringify(isiRiwayat)
+    if (percobaanSimpan.current?.sidik !== sidik) percobaanSimpan.current = { sidik, id: buatIdAcak() }
+
+    // LANGKAH 1 — simpan riwayat DULU. Gagal di sini = belum ada yang berubah sama sekali (stok & poin
+    // belum disentuh), jadi aman ditekan Simpan lagi.
+    let hasilRiwayat
     try {
-      for (const item of keranjang) {
-        await jualBarang(item.kode, item.jumlah)
-      }
-
-      const totalModal = keranjang.reduce((s, i) => s + i.hargaPokok * i.jumlah, 0)
-      const totalLabaBrg = keranjang.reduce((s, i) => s + i.laba, 0)
-      const nomorHPBersih = rapikanHP(form.nomorHP) || '-' // bentuk baku (kunci poin) — lihat rapikanHP
-
-      const hasilRiwayat = await tambahRiwayat({
-        tgl: waktuSekarang(),
-        nama_pelanggan: form.namaPelanggan.trim() || '-',
-        nomor_hp: nomorHPBersih,
-        plat_kendaraan: form.platKendaraan.trim() || '-',
-        jenis_motor: form.jenisMotor.trim().toUpperCase() || '-',
-        nama_jasa: keranjangJasa.map((j) => j.nama).join(', '),
-        nama_mekanik: keranjangMekanik.map((m) => m.nama).join(', ') || '-',
-        mekanik_items: keranjangMekanik.map((m) => ({ nama: m.nama, persen: parseFloat(m.persen) || 0 })),
-        biaya_jasa: totalJasaCart,
-        jasa_items: JSON.parse(JSON.stringify(keranjangJasa)),
-        items: JSON.parse(JSON.stringify(keranjang)),
-        total_barang: totalBrgCart,
-        modal_keluar: totalModal,
-        laba_barang: totalLabaBrg,
-        total_bayar: totalBayarBersih,
-        cara_bayar: form.caraBayar,
-        uangdibayarkan: dpNum,
-        sisa_bayar: sisaCart,
-        poin_didapat: poinAkanDidapat,
-        poin_digunakan: poinDigunakanNum,
-        diskon_poin: diskonPoin,
-      })
-
-      await prosesPoin({
-        nomorHP: nomorHPBersih,
-        nama: form.namaPelanggan.trim() || '-',
-        tanggalISO: hariIniISO(),
-        riwayatId: hasilRiwayat.id,
-        poinDigunakan: poinDigunakanNum,
-        totalBayarSetelahDiskon: totalBayarBersih,
-        sudahLunas: sisaCart <= 0,
-      })
-
-      const infoPoin =
-        nomorHPBersih === '-'
-          ? ''
-          : `\n\n🎁 Poin digunakan: ${poinDigunakanNum}\n🎁 Poin didapat: ${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}`
-      setBaruDisimpan(hasilRiwayat)
-      notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
-      resetSemua()
+      hasilRiwayat = await tambahRiwayat({ id: percobaanSimpan.current.id, tgl: waktuSekarang(), ...isiRiwayat }, { segarkan: false })
     } catch (err) {
-      notify('❌ Gagal menyimpan transaksi ke cloud: ' + err.message, 'error')
-    } finally {
+      notify('❌ Gagal menyimpan transaksi — belum ada yang tersimpan. Cek internet, lalu tekan Simpan lagi.\n(' + err.message + ')', 'error')
       setSaving(false)
+      return
+    }
+
+    // Riwayat sudah masuk = transaksi TERSIMPAN. Kosongkan form sekarang juga, biar nggak ada yang
+    // menekan Simpan lagi dan bikin transaksi dobel — apa pun hasil langkah berikutnya.
+    percobaanSimpan.current = null
+    setBaruDisimpan(hasilRiwayat)
+    resetSemua()
+
+    // LANGKAH 2 — kurangi stok & proses poin. Kalau ada yang gagal, sebutkan persis apa yang harus dicek.
+    const gagalStok = []
+    for (const item of keranjang) {
+      try {
+        await jualBarang(item.kode, item.jumlah, { segarkan: false })
+      } catch (err) {
+        gagalStok.push(`${item.nama} −${item.jumlah} ${item.satuan || ''} (${err.message})`)
+      }
+    }
+    let gagalPoin = null
+    try {
+      await prosesPoin(
+        {
+          nomorHP: nomorHPBersih,
+          nama: isiRiwayat.nama_pelanggan,
+          tanggalISO: hariIniISO(),
+          riwayatId: hasilRiwayat.id,
+          poinDigunakan: poinDigunakanNum,
+          totalBayarSetelahDiskon: totalBayarBersih,
+          sudahLunas: sisaCart <= 0,
+        },
+        { segarkan: false },
+      )
+    } catch (err) {
+      gagalPoin = err.message
+    }
+
+    // LANGKAH 3 — ambil ulang data SEKALI di akhir (dulu: tiap barang mengambil ulang seluruh katalog)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['riwayat'] }),
+      queryClient.invalidateQueries({ queryKey: ['barang'] }),
+      queryClient.invalidateQueries({ queryKey: ['poin_ledger'] }),
+    ]).catch(() => {})
+    setSaving(false)
+
+    const infoPoin =
+      nomorHPBersih === '-'
+        ? ''
+        : `\n\n🎁 Poin digunakan: ${poinDigunakanNum}\n🎁 Poin didapat: ${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}`
+    if (gagalStok.length > 0 || gagalPoin) {
+      let pesan = `⚠️ Transaksi ${hasilRiwayat.noTransaksi || ''} TERSIMPAN — jangan disimpan lagi.\nTapi ada yang gagal:`
+      if (gagalStok.length > 0) pesan += `\n\n📦 Stok ini GAGAL dikurangi — cek di Katalog:\n- ${gagalStok.join('\n- ')}`
+      if (gagalPoin) pesan += `\n\n🎁 Poin GAGAL diproses (${gagalPoin}) — cek saldo poin pelanggan.`
+      notify(pesan, 'error', { lama: 15000 })
+    } else {
+      notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
     }
   }
 
@@ -1794,4 +1837,15 @@ function BarBayar({ jumlah, total, onBayar }) {
       </div>
     </div>
   )
+}
+
+// UUID v4 untuk id riwayat yang dibuat aplikasi. crypto.randomUUID cuma ada di https/localhost — HP yang
+// membuka server lokal lewat IP (http://192.168…) nggak punya, jadi pakai getRandomValues (selalu ada).
+function buatIdAcak() {
+  if (typeof crypto.randomUUID === 'function' && window.isSecureContext) return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }

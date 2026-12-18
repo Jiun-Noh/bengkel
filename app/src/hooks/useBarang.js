@@ -55,10 +55,11 @@ export function useBarangMutations() {
   }
 
   // jumlah positif = terjual, negatif = dikembalikan (transaksi dihapus)
-  async function jualBarang(kode, jumlah) {
+  // { segarkan: false } → jangan ambil ulang daftar barang (pemanggil menyegarkan sekali di akhir)
+  async function jualBarang(kode, jumlah, { segarkan = true } = {}) {
     const { error } = await db.rpc('jual_barang', { p_kode: kode, p_jumlah: jumlah })
     if (error) throw error
-    await invalidate()
+    if (segarkan) await invalidate()
   }
 
   // Tambah stok sekarang lewat 🛒 Pembelian (usePembelian). Ini cuma buat membatalkan entri

@@ -23,12 +23,13 @@ export function UIProvider({ children }) {
     resolveRef.current = null
   }
 
-  const notify = useCallback((message, type = 'success') => {
+  // lama (ms): pesan panjang yang harus dibaca sampai habis (mis. "tersimpan, tapi stok gagal…") boleh lebih lama
+  const notify = useCallback((message, type = 'success', { lama = 3500 } = {}) => {
     const id = ++toastId
     setToasts((prev) => [...prev, { id, message, type }])
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 3500)
+    }, lama)
   }, [])
 
   return (

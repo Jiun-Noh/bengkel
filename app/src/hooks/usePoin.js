@@ -79,7 +79,7 @@ export function usePoinMutations() {
   // ini selalu terjadi langsung, terlepas dari status lunas. Poin BARU cuma didapat kalau
   // `sudahLunas` true (transaksi ini langsung lunas saat dibuat); kalau belum lunas, poinnya
   // baru diberikan nanti lewat earnPoinSaatLunas() pas pelunasan bikin sisa bayar jadi 0.
-  async function prosesPoin({ nomorHP: hpMentah, nama, tanggalISO, riwayatId, poinDigunakan, totalBayarSetelahDiskon, sudahLunas }) {
+  async function prosesPoin({ nomorHP: hpMentah, nama, tanggalISO, riwayatId, poinDigunakan, totalBayarSetelahDiskon, sudahLunas }, { segarkan = true } = {}) {
     const nomorHP = rapikanHP(hpMentah) // bentuk baku — sama dengan yang tersimpan di poin_ledger
     if (!nomorHP) return
 
@@ -118,7 +118,7 @@ export function usePoinMutations() {
       await insertEarn({ nomorHP, nama, tanggalISO, riwayatId, poinBaru: hitungPoinDidapat(totalBayarSetelahDiskon) })
     }
 
-    await invalidate()
+    if (segarkan) await invalidate()
   }
 
   // Dipanggil dari alur "Catat Pelunasan" pas pembayaran bikin sisa bayar transaksi itu jadi 0

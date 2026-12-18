@@ -41,10 +41,20 @@ export function useRiwayatMutations() {
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['riwayat'] })
 
-  async function tambahRiwayat(baris) {
-    const { data, error } = await db.from('riwayat').insert(baris).select().single()
+  // baris.id boleh diisi dari aplikasi (lihat selesaikanTransaksi): kalau Simpan ditekan ulang setelah
+  // koneksi putus padahal baris sebenarnya SUDAH masuk, insert kedua ditolak (id sama) → ambil baris
+  // yang sudah ada, bukan bikin transaksi dobel.
+  async function tambahRiwayat(baris, { segarkan = true } = {}) {
+    let { data, error } = await db.from('riwayat').insert(baris).select().single()
+    if (error && error.code === '23505' && baris.id) {
+      const ada = await db.from('riwayat').select().eq('id', baris.id).maybeSingle()
+      if (ada.data) {
+        data = ada.data
+        error = null
+      }
+    }
     if (error) throw error
-    await invalidate()
+    if (segarkan) await invalidate()
     return kolomRiwayatKeInternal(data)
   }
 
