@@ -13,6 +13,9 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       refetchOnWindowFocus: false,
+      // supabase-js sendiri sudah mencoba ulang GET yang gagal 3× (≈7 detik) — cukup 1× lagi di sini,
+      // biar peringatan "Gagal memuat data" muncul ±15 detik, bukan ±35 detik.
+      retry: 1,
     },
   },
 })

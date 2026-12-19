@@ -7,6 +7,15 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-20',
+    tanggal: '20 Desember 2026',
+    item: [
+      { teks: '💾 Simpan transaksi lebih aman: kalau internet putus waktu menyimpan, transaksi nggak akan tersimpan dua kali. Muncul "❌ Gagal menyimpan… belum ada yang tersimpan" → aman tekan Simpan lagi. Muncul "⚠️ TERSIMPAN, tapi…" → JANGAN simpan lagi, cukup cek yang disebut (mis. stok di Katalog).' },
+      { teks: '⚠️ Kalau data gagal dimuat (sinyal jelek), muncul garis merah di atas — ketuk buat coba lagi. Jadi daftar kosong / poin 0 bukan berarti datanya hilang.' },
+      { teks: '🔄 Buka app lagi setelah layar HP mati / pindah app, data otomatis diperbarui (transaksi & stok dari HP lain langsung kelihatan).' },
+    ],
+  },
+  {
     versi: '2026-12-18',
     tanggal: '18 Desember 2026',
     item: [

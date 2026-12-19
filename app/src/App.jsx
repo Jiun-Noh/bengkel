@@ -11,6 +11,7 @@ import StokPage from './pages/Stok'
 import TransaksiPage from './pages/Transaksi'
 import LaporanPage from './pages/Laporan'
 import PopupPembaruan from './components/common/PopupPembaruan'
+import PeringatanMuat from './components/common/PeringatanMuat'
 import { pembaruanBelumDilihat, semuaPembaruan, tandaiSudahDilihat } from './lib/pembaruan'
 import { useVersiBaru } from './lib/versiBaru'
 
@@ -91,6 +92,7 @@ export default function App() {
             🔄 Versi baru tersedia — ketuk untuk muat ulang
           </button>
         )}
+        <PeringatanMuat />
       </div>
 
       <main className="app-main">
