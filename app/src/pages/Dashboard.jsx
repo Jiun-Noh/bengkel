@@ -109,7 +109,7 @@ export default function Dashboard({ onNavigate }) {
             sub={kerjaSaya == null ? 'akun belum terhubung ke data Staff' : null}
           />
         )}
-        <KartuAtas warna="#3498db" label="📊 Transaksi Hari Ini" nilai={transaksiHariIni.length} onClick={() => onNavigate?.('transaksi')} />
+        <KartuAtas warna="#3498db" label="📊 Transaksi Hari Ini" nilai={transaksiHariIni.length} onClick={() => onNavigate?.('transaksi', 'riwayat-hari-ini')} />
         <KartuAtas warna="#e74c3c" label="🚨 Perlu Restock" nilai={`${perluRestock.length} item`} onClick={keRestock} />
         {pemilik ? (
           <KartuAtas

@@ -29,6 +29,8 @@ export default function App() {
   const [tab, setTab] = useState('home')
   // Sub-tab Katalog yang dibuka (mis. tombol 🛒 Catat Pembelian di Laporan → langsung ke Pembelian)
   const [katalogAwal, setKatalogAwal] = useState('barang')
+  // Transaksi dibuka dari kartu "Transaksi Hari Ini" di Beranda → langsung Riwayat hari ini (null = biasa: Input Baru)
+  const [transaksiAwal, setTransaksiAwal] = useState(null)
   const [popupPembaruan, setPopupPembaruan] = useState(null) // null = tertutup, [] = daftar entri
   const versiBaru = useVersiBaru()
 
@@ -99,7 +101,8 @@ export default function App() {
         {tab === 'home' && (
           <Dashboard
             onNavigate={(t, sub) => {
-              setKatalogAwal(sub || 'barang') // mis. ('stok', 'pembelian') → Katalog → 🛒 Pembelian
+              setKatalogAwal(t === 'stok' ? sub || 'barang' : 'barang') // mis. ('stok', 'pembelian') → Katalog → 🛒 Pembelian
+              setTransaksiAwal(t === 'transaksi' ? sub || null : null) // ('transaksi', 'riwayat-hari-ini')
               setTab(t)
               window.scrollTo(0, 0)
             }}
@@ -108,7 +111,7 @@ export default function App() {
         {tab === 'staff' && <StaffPage />}
         {tab === 'absensi' && <AbsensiPage />}
         {tab === 'stok' && <StokPage awal={katalogAwal} />}
-        {tab === 'transaksi' && <TransaksiPage />}
+        {tab === 'transaksi' && <TransaksiPage awal={transaksiAwal} />}
         {tab === 'laporan' && (
           <LaporanPage
             onBukaPembelian={() => {
@@ -126,6 +129,7 @@ export default function App() {
               // Pindah tab → selalu mulai dari atas. Tap tab yang sedang dibuka → gulir halus ke atas.
               const sama = tab === t.key
               setKatalogAwal('barang')
+              setTransaksiAwal(null)
               setTab(t.key)
               window.scrollTo({ top: 0, behavior: sama ? 'smooth' : 'auto' })
             }}>

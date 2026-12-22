@@ -91,7 +91,7 @@ function hariIniISO() {
   return tanggalISO(new Date())
 }
 
-export default function TransaksiPage() {
+export default function TransaksiPage({ awal = null }) {
   const { data: barang = [] } = useBarangQuery(true)
   const { data: jasaList = [] } = useJasaQuery(true)
   const { data: riwayat = [], isLoading } = useRiwayatQuery(true)
@@ -146,7 +146,9 @@ export default function TransaksiPage() {
   const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
   // Halaman dipecah 2 tab: input transaksi baru & riwayat. Tiap masuk Transaksi mulai dari Input.
-  const [tabTransaksi, setTabTransaksi] = useState('input') // 'input' | 'riwayat'
+  // awal 'riwayat-hari-ini' (dari kartu Transaksi Hari Ini di Beranda) → buka Riwayat, periode hari ini
+  const dariKartuHariIni = awal === 'riwayat-hari-ini'
+  const [tabTransaksi, setTabTransaksi] = useState(dariKartuHariIni ? 'riwayat' : 'input') // 'input' | 'riwayat'
   useEffect(() => {
     const el = refBayar.current
     if (!el) return undefined
@@ -160,7 +162,10 @@ export default function TransaksiPage() {
   }
   const [cari, setCari] = useState('')
   const [bukaRincian, setBukaRincian] = useState(false)
-  const [filterDari, setFilterDari] = useState(awalBulanIniISO())
+  // ⏳ Belum Lunas: tampilkan cuma transaksi yang masih ada sisa bayar, dari SEMUA periode
+  // (utang bulan lalu tetap harus ditagih). Bisa digabung dengan kata kunci cari.
+  const [hanyaBelumLunas, setHanyaBelumLunas] = useState(false)
+  const [filterDari, setFilterDari] = useState(dariKartuHariIni ? hariIniISO() : awalBulanIniISO())
   const [filterSampai, setFilterSampai] = useState(hariIniISO())
   const [detailId, setDetailId] = useState(null)
   const [editId, setEditId] = useState(null)
@@ -708,7 +713,8 @@ export default function TransaksiPage() {
     // Lagi mencari (nama/plat/HP) → cari di SEMUA periode: biasanya yang dicari "pelanggan ini kapan
     // terakhir datang", dan kalau ikut dibatasi bulan ini, pelanggan bulan lalu kelihatan seperti nggak ada.
     // Filter tanggal yang dipilih tetap diingat, berlaku lagi begitu kata kunci dihapus.
-    if (!kata && (filterDari || filterSampai)) {
+    if (hanyaBelumLunas) d = d.filter((r) => (r.sisaBayar || 0) > 0)
+    if (!kata && !hanyaBelumLunas && (filterDari || filterSampai)) {
       // 'YYYY-MM-DD' tanpa jam dibaca JS sebagai UTC (jam 07:00/08:00 waktu Indonesia), jadi
       // transaksi di hari "Dari" sendiri ikut tersaring — tambah T00:00 biar dibaca waktu lokal.
       const tglDari = filterDari ? new Date(filterDari + 'T00:00:00') : new Date('2000-01-01T00:00:00')
@@ -721,14 +727,17 @@ export default function TransaksiPage() {
       })
     }
     return d
-  }, [riwayat, cari, filterDari, filterSampai])
+  }, [riwayat, cari, filterDari, filterSampai, hanyaBelumLunas])
+
+  const jumlahBelumLunas = useMemo(() => riwayat.filter((r) => (r.sisaBayar || 0) > 0).length, [riwayat])
 
   // Ringkasan mengikuti persis baris yang tampil di tabel (hasil filter tanggal & pencarian).
   const ringkasan = useMemo(() => {
-    let total = 0, tunai = 0, qris = 0, transfer = 0, kartuDebit = 0, kartuKredit = 0
+    let sisa = 0, total = 0, tunai = 0, qris = 0, transfer = 0, kartuDebit = 0, kartuKredit = 0
     dataTampil.forEach((r) => {
       const n = r.totalBayar || 0
       total += n
+      sisa += r.sisaBayar || 0
       const c = (r.caraBayar || 'Tunai').toUpperCase() // kosong = Tunai (sama seperti yang ditampilkan di kartu)
       if (c.includes('TUNAI')) tunai += n
       else if (c.includes('QRIS')) qris += n
@@ -736,7 +745,7 @@ export default function TransaksiPage() {
       else if (c.includes('KREDIT')) kartuKredit += n
       else if (c.includes('DEBIT')) kartuDebit += n
     })
-    return { jumlah: dataTampil.length, total, tunai, qris, transfer, kartuDebit, kartuKredit }
+    return { jumlah: dataTampil.length, total, sisa, tunai, qris, transfer, kartuDebit, kartuKredit }
   }, [dataTampil])
 
   async function hapus(r) {
@@ -1284,16 +1293,33 @@ export default function TransaksiPage() {
             autoComplete="off"
           />
           {/* Selama mencari, filter tanggal nggak dipakai (cari di semua periode) → diredupkan */}
-          <div style={cari.trim() ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!cari.trim()}>
+          {/* Selama ⏳ Belum Lunas aktif, periode juga nggak dipakai (semua periode) → diredupkan */}
+          <div style={cari.trim() || hanyaBelumLunas ? { opacity: 0.35, pointerEvents: 'none' } : undefined} aria-disabled={!!cari.trim() || hanyaBelumLunas}>
             <FilterPeriode dari={filterDari} sampai={filterSampai} onChange={(d, s) => { setFilterDari(d); setFilterSampai(s) }} />
           </div>
+          {(jumlahBelumLunas > 0 || hanyaBelumLunas) && (
+            <button
+              type="button"
+              onClick={() => setHanyaBelumLunas((v) => !v)}
+              aria-pressed={hanyaBelumLunas}
+              style={{
+                marginTop: 8, borderRadius: 999, padding: '6px 12px', minHeight: 34, fontSize: 13, cursor: 'pointer',
+                border: '1.5px solid #f97316', fontWeight: 700,
+                background: hanyaBelumLunas ? '#f97316' : '#fff7ed', color: hanyaBelumLunas ? 'white' : '#c2410c',
+              }}
+            >
+              ⏳ Belum Lunas {jumlahBelumLunas}
+            </button>
+          )}
           {/* Satu baris ringkasan: periode/hasil cari + jumlah + total. Rincian per cara bayar dilipat. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 13, flexWrap: 'wrap' }}>
             <span style={{ flex: 1, minWidth: 0, color: cari.trim() ? '#1d4ed8' : '#334155', fontWeight: 600 }}>
-              {cari.trim() ? '🔍 Semua periode' : `📅 ${labelPeriode(filterDari, filterSampai)}`}
-              {' · '}{ringkasan.jumlah} transaksi · <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(ringkasan.total)}</b>
+              {hanyaBelumLunas ? '⏳ Belum Lunas' : cari.trim() ? '🔍 Semua periode' : `📅 ${labelPeriode(filterDari, filterSampai)}`}
+              {' · '}{ringkasan.jumlah} transaksi · {hanyaBelumLunas
+                ? <b style={{ whiteSpace: 'nowrap', color: '#c2410c' }}>Sisa {formatRupiah(ringkasan.sisa)}</b>
+                : <b style={{ whiteSpace: 'nowrap' }}>{formatRupiah(ringkasan.total)}</b>}
             </span>
-            {ringkasan.jumlah > 0 && (
+            {ringkasan.jumlah > 0 && !hanyaBelumLunas && (
               <button
                 type="button"
                 onClick={() => setBukaRincian((v) => !v)}
@@ -1303,7 +1329,7 @@ export default function TransaksiPage() {
               </button>
             )}
           </div>
-          {bukaRincian && ringkasan.jumlah > 0 && (
+          {bukaRincian && ringkasan.jumlah > 0 && !hanyaBelumLunas && (
             <div style={{ marginTop: 6, padding: '8px 10px', background: 'white', borderRadius: 6, fontSize: 13, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '2px 12px' }}>
               {[
                 ['💵 Tunai', ringkasan.tunai],
@@ -1325,7 +1351,7 @@ export default function TransaksiPage() {
           {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
           {!isLoading && dataTampil.length === 0 && (
             <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
-              {cari.trim() ? '🔍 Tidak ada transaksi yang cocok (semua periode)' : '📭 Belum ada transaksi'}
+              {hanyaBelumLunas ? '✅ Nggak ada transaksi belum lunas' : cari.trim() ? '🔍 Tidak ada transaksi yang cocok (semua periode)' : '📭 Belum ada transaksi'}
             </p>
           )}
           {dataTampil.map((r) => (
@@ -1352,46 +1378,7 @@ export default function TransaksiPage() {
 
       {detailRiwayat && (
         <Modal title="📋 Detail Transaksi" onClose={() => setDetailId(null)}>
-          {detailRiwayat.noTransaksi && <p>🧾 No. Transaksi: <strong>{detailRiwayat.noTransaksi}</strong></p>}
-          <p>📅 Tanggal: {detailRiwayat.tgl}</p>
-          <p>👤 Pelanggan: {detailRiwayat.namaPelanggan}</p>
-          <p>🚗 Plat/Motor: {detailRiwayat.platKendaraan} / {detailRiwayat.jenisMotor}</p>
-          <p>📱 HP: {detailRiwayat.nomorHP || '-'}</p>
-          <p>🔧 Mekanik: {detailRiwayat.namaMekanik || '-'}</p>
-          <p>💳 Cara Bayar: {detailRiwayat.caraBayar || 'Tunai'}</p>
-          <p>💰 Total Bayar: {formatRupiah(detailRiwayat.totalBayar || 0)}</p>
-          {(detailRiwayat.uangdibayarkan || 0) > 0 && (
-            <>
-              <p>💰 Dibayarkan: {formatRupiah(detailRiwayat.uangdibayarkan)}</p>
-              <p>📉 Sisa Bayar: {formatRupiah(detailRiwayat.sisaBayar || 0)}</p>
-            </>
-          )}
-          {((detailRiwayat.poinDidapat || 0) > 0 || (detailRiwayat.poinDigunakan || 0) > 0) && (
-            <p>
-              🎁 Poin: {(detailRiwayat.poinDigunakan || 0) > 0 && <>dipakai {detailRiwayat.poinDigunakan}, </>}
-              didapat +{detailRiwayat.poinDidapat || 0}
-            </p>
-          )}
-          {detailRiwayat.biayaJasa > 0 && (
-            <>
-              <p style={{ marginTop: 8 }}><strong>🔧 Jasa:</strong></p>
-              {(detailRiwayat.jasaItems || []).length > 0 ? (
-                detailRiwayat.jasaItems.map((j, i) => (
-                  <div key={i}>- {j.nama} = {formatRupiah(j.harga)}</div>
-                ))
-              ) : (
-                <div>- {detailRiwayat.namaJasa || '-'} = {formatRupiah(detailRiwayat.biayaJasa)}</div>
-              )}
-            </>
-          )}
-          {(detailRiwayat.items || []).length > 0 && (
-            <>
-              <p style={{ marginTop: 8 }}><strong>📦 Barang:</strong></p>
-              {detailRiwayat.items.map((x, i) => (
-                <div key={i}>- {x.nama} × {x.jumlah} = {formatRupiah(x.subtotal)}</div>
-              ))}
-            </>
-          )}
+          <DetailTransaksi r={detailRiwayat} poinLedger={poinLedger} />
         </Modal>
       )}
 
@@ -1576,6 +1563,92 @@ function InputJumlah({ nilai, onSelesai }) {
 }
 
 // Satu transaksi di Riwayat Penjualan — kartu (bukan tabel lebar), enak dibaca di HP tanpa geser ke samping.
+// Isi jendela 📋 Detail Transaksi — disusun seperti nota: status bayar di atas, rincian dengan angka rata
+// kanan, lalu pembayaran. Poin "didapat" dibaca dari poin_ledger (yang BENAR-BENAR sudah masuk), bukan
+// dari angka yang dicatat waktu transaksi dibuat — transaksi Belum Lunas baru dapat poin setelah lunas.
+function DetailTransaksi({ r, poinLedger }) {
+  const lunas = (r.sisaBayar || 0) <= 0
+  const ada = (v) => v && String(v).trim() && String(v).trim() !== '-'
+  const garis = { borderTop: '1px dashed #cbd5e1', margin: '10px 0' }
+  const baris = (kiri, kanan, gaya) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '2px 0', ...gaya }}>
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{kiri}</span>
+      <span style={{ whiteSpace: 'nowrap' }}>{kanan}</span>
+    </div>
+  )
+
+  const jasa = (r.jasaItems || []).length > 0
+    ? r.jasaItems.map((j) => ({ nama: j.nama, harga: j.harga || 0 }))
+    : ada(r.namaJasa) || (r.biayaJasa || 0) > 0 ? [{ nama: ada(r.namaJasa) ? r.namaJasa : 'Jasa', harga: r.biayaJasa || 0 }] : []
+  const barang = r.items || []
+
+  const poinMasuk = poinLedger.filter((l) => l.riwayatId === r.id && l.jenis === 'earn').reduce((n, l) => n + (l.jumlah || 0), 0)
+  const bagianPoin = []
+  if ((r.poinDigunakan || 0) > 0) bagianPoin.push(<span key="pakai">dipakai {r.poinDigunakan}</span>)
+  if (poinMasuk > 0) bagianPoin.push(<b key="masuk" style={{ color: '#15803d' }}>+{poinMasuk} poin</b>)
+  else if ((r.poinDidapat || 0) > 0 && !tanpaHP(r.nomorHP))
+    bagianPoin.push(
+      <span key="nanti" style={{ color: '#94a3b8' }}>
+        +{r.poinDidapat} poin ({lunas ? 'belum masuk' : 'masuk setelah lunas'})
+      </span>,
+    )
+
+  return (
+    <div style={{ fontSize: 14, lineHeight: 1.45 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+        <div>
+          {r.noTransaksi && <div style={{ fontWeight: 700 }}>🧾 {r.noTransaksi}</div>}
+          <div style={{ color: '#64748b', fontSize: 13 }}>{r.tgl}</div>
+        </div>
+        <span
+          className="badge"
+          style={lunas
+            ? { background: '#dcfce7', color: '#15803d', fontWeight: 700, whiteSpace: 'nowrap' }
+            : { background: '#fff7ed', color: '#c2410c', border: '1.5px solid #f97316', fontWeight: 700, whiteSpace: 'nowrap' }}
+        >
+          {lunas ? '✅ Lunas' : '⏳ Belum Lunas'}
+        </span>
+      </div>
+
+      <div style={garis} />
+      <div>
+        👤 <b>{isPelangganUmum(r.namaPelanggan) ? 'Pelanggan Umum' : r.namaPelanggan}</b>
+        {!tanpaHP(r.nomorHP) && <span style={{ color: '#475569' }}> · 📱 {r.nomorHP}</span>}
+      </div>
+      {(ada(r.platKendaraan) || ada(r.jenisMotor)) && (
+        <div>🏍️ {[r.platKendaraan, r.jenisMotor].filter(ada).join(' · ')}</div>
+      )}
+      {ada(r.namaMekanik) && <div>🔧 Mekanik: {r.namaMekanik}</div>}
+
+      <div style={garis} />
+      {jasa.map((j, i) => <div key={'j' + i}>{baris(j.nama, formatRupiah(j.harga))}</div>)}
+      {barang.map((x, i) => <div key={'b' + i}>{baris(`${x.nama} × ${x.jumlah}`, formatRupiah(x.subtotal || 0))}</div>)}
+      {jasa.length === 0 && barang.length === 0 && <div style={{ color: '#94a3b8' }}>(tidak ada rincian)</div>}
+      {(r.diskonPoin || 0) > 0 && baris('🎁 Diskon poin', '−' + formatRupiah(r.diskonPoin), { color: '#dc2626' })}
+
+      <div style={garis} />
+      {baris(<b>TOTAL</b>, <b style={{ fontSize: 17 }}>{formatRupiah(r.totalBayar || 0)}</b>)}
+      {lunas ? (
+        baris('', <span style={{ color: '#475569' }}>{ikonCaraBayar(r.caraBayar || 'Tunai')} {r.caraBayar || 'Tunai'}</span>)
+      ) : (
+        <>
+          {baris(`Dibayar (${ikonCaraBayar(r.caraBayar || 'Tunai')} ${r.caraBayar || 'Tunai'})`, formatRupiah(r.uangdibayarkan || 0))}
+          {baris(<b>Sisa</b>, <b>{formatRupiah(r.sisaBayar || 0)}</b>, { color: '#c2410c' })}
+        </>
+      )}
+
+      {bagianPoin.length > 0 && (
+        <>
+          <div style={garis} />
+          <div>
+            🎁 {bagianPoin.reduce((acc, el, i) => (i === 0 ? [el] : [...acc, ' · ', el]), [])}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkWA }) {
   const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'
   const lunas = (r.sisaBayar || 0) <= 0
