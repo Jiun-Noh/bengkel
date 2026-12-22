@@ -70,5 +70,28 @@ export function useRiwayatMutations() {
     await invalidate()
   }
 
-  return { tambahRiwayat, hapusRiwayat, ubahRiwayat }
+  // Simpan transaksi baru dalam SATU langkah database (riwayat + stok + poin; semua jadi atau semua
+  // batal) — lihat sql/migrasi_transaksi_atomik.sql. `baris.id` dibuat aplikasi: kalau dipanggil ulang
+  // dengan id yang sama (koneksi putus setelah tersimpan), database cuma mengembalikan yang sudah ada.
+  async function simpanTransaksi(baris, poin) {
+    const { data, error } = await db.rpc('simpan_transaksi', { p_riwayat: baris, p_poin: poin })
+    if (error) throw error
+    await segarkanTerkait()
+    return kolomRiwayatKeInternal(data)
+  }
+
+  // Hapus transaksi dalam SATU langkah database (poin dibatalkan, riwayat dihapus, stok dikembalikan).
+  // Hasil: { terhapus, items, barang_terlewat } — terhapus false = memang sudah tidak ada.
+  async function hapusTransaksi(id, tanggalISO, kadaluarsaISO) {
+    const { data, error } = await db.rpc('hapus_transaksi', { p_id: id, p_tanggal: tanggalISO, p_kadaluarsa: kadaluarsaISO })
+    if (error) throw error
+    await segarkanTerkait()
+    return data
+  }
+
+  // Transaksi mengubah riwayat, stok barang & poin sekaligus → ambil ulang ketiganya (paralel, sekali)
+  const segarkanTerkait = () =>
+    Promise.all(['riwayat', 'barang', 'poin_ledger'].map((k) => queryClient.invalidateQueries({ queryKey: [k] }))).catch(() => {})
+
+  return { simpanTransaksi, hapusTransaksi, tambahRiwayat, hapusRiwayat, ubahRiwayat }
 }

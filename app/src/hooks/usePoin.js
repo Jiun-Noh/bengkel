@@ -49,7 +49,7 @@ function hariIniISO() {
 
 export const MASA_BERLAKU_POIN_TAHUN = 2 // lama berlaku poin sejak tanggal diperoleh
 
-function tambahMasaBerlaku(tanggalISO) {
+export function tambahMasaBerlaku(tanggalISO) {
   const [y, m, d] = tanggalISO.split('-').map(Number)
   const dt = new Date(y, m - 1, d)
   dt.setFullYear(dt.getFullYear() + MASA_BERLAKU_POIN_TAHUN)

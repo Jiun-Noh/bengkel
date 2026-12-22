@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useBarangQuery, useBarangMutations } from '../hooks/useBarang'
+import { useBarangQuery } from '../hooks/useBarang'
 import { useJasaQuery } from '../hooks/useJasa'
 import { useRiwayatQuery, useRiwayatMutations } from '../hooks/useRiwayat'
 import { useStaffQuery } from '../hooks/useStaff'
-import { usePoinLedgerQuery, usePoinMutations, hitungSaldoPoin, hitungPoinDidapat, NILAI_RUPIAH_PER_POIN, MIN_POIN_PAKAI } from '../hooks/usePoin'
+import { usePoinLedgerQuery, usePoinMutations, hitungSaldoPoin, hitungPoinDidapat, tambahMasaBerlaku, NILAI_RUPIAH_PER_POIN, MIN_POIN_PAKAI } from '../hooks/usePoin'
 import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
@@ -97,9 +96,8 @@ export default function TransaksiPage({ awal = null }) {
   const { data: riwayat = [], isLoading } = useRiwayatQuery(true)
   const { data: staffList = [] } = useStaffQuery(true)
   const { data: poinLedger = [] } = usePoinLedgerQuery(true)
-  const { jualBarang } = useBarangMutations()
-  const { tambahRiwayat, hapusRiwayat, ubahRiwayat } = useRiwayatMutations()
-  const { prosesPoin, earnPoinSaatLunas, batalkanPoinUntukRiwayat } = usePoinMutations()
+  const { simpanTransaksi, hapusTransaksi, ubahRiwayat } = useRiwayatMutations()
+  const { earnPoinSaatLunas } = usePoinMutations()
   const catatPelunasan = useCatatPelunasan()
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
@@ -138,10 +136,9 @@ export default function TransaksiPage({ awal = null }) {
   const [saranJasaAktif, setSaranJasaAktif] = useState(false)
   const [saranMekanikAktif, setSaranMekanikAktif] = useState(false)
   const [saving, setSaving] = useState(false)
-  const queryClient = useQueryClient()
   // Percobaan simpan terakhir yang GAGAL: { sidik, id }. Kalau Simpan ditekan lagi dengan isian yang sama,
   // id yang sama dipakai ulang → kalau ternyata baris sudah masuk (koneksi putus setelah tersimpan),
-  // database menolak insert kedua dan transaksinya nggak dobel.
+  // database cuma mengembalikan yang sudah ada (stok & poin nggak diproses lagi) → nggak dobel.
   const percobaanSimpan = useRef(null)
   const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
@@ -630,70 +627,46 @@ export default function TransaksiPage({ awal = null }) {
     const sidik = JSON.stringify(isiRiwayat)
     if (percobaanSimpan.current?.sidik !== sidik) percobaanSimpan.current = { sidik, id: buatIdAcak() }
 
-    // LANGKAH 1 — simpan riwayat DULU. Gagal di sini = belum ada yang berubah sama sekali (stok & poin
-    // belum disentuh), jadi aman ditekan Simpan lagi.
+    // Satu langkah database: riwayat + stok + poin — semua tersimpan, atau tidak ada yang berubah
+    // (sql/migrasi_transaksi_atomik.sql). Poin didapat & masa berlakunya dihitung di sini (aturan poin
+    // cuma di usePoin); belum lunas → 0, poinnya masuk nanti saat pelunasan.
+    const tglHariIni = hariIniISO()
     let hasilRiwayat
     try {
-      hasilRiwayat = await tambahRiwayat({ id: percobaanSimpan.current.id, tgl: waktuSekarang(), ...isiRiwayat }, { segarkan: false })
+      hasilRiwayat = await simpanTransaksi(
+        { id: percobaanSimpan.current.id, tgl: waktuSekarang(), ...isiRiwayat },
+        {
+          nomor_hp: nomorHPBersih,
+          nama: isiRiwayat.nama_pelanggan,
+          tanggal: tglHariIni,
+          digunakan: poinDigunakanNum,
+          didapat: sisaCart <= 0 ? hitungPoinDidapat(totalBayarBersih) : 0,
+          kadaluarsa: tambahMasaBerlaku(tglHariIni),
+        },
+      )
     } catch (err) {
-      notify('❌ Gagal menyimpan transaksi — belum ada yang tersimpan. Cek internet, lalu tekan Simpan lagi.\n(' + err.message + ')', 'error')
+      // Id yang sama dipakai lagi kalau isian nggak diubah → aman ditekan Simpan lagi, nggak bakal dobel
+      notify(
+        gagalKoneksi(err)
+          ? '❌ Gagal menyimpan — koneksi internet bermasalah. Cek internet, lalu tekan Simpan lagi (aman, nggak akan tersimpan dua kali).'
+          : '❌ Transaksi TIDAK disimpan (belum ada yang berubah):\n' + err.message,
+        'error',
+        { lama: 8000 },
+      )
       setSaving(false)
       return
     }
 
-    // Riwayat sudah masuk = transaksi TERSIMPAN. Kosongkan form sekarang juga, biar nggak ada yang
-    // menekan Simpan lagi dan bikin transaksi dobel — apa pun hasil langkah berikutnya.
     percobaanSimpan.current = null
     setBaruDisimpan(hasilRiwayat)
     resetSemua()
-
-    // LANGKAH 2 — kurangi stok & proses poin. Kalau ada yang gagal, sebutkan persis apa yang harus dicek.
-    const gagalStok = []
-    for (const item of keranjang) {
-      try {
-        await jualBarang(item.kode, item.jumlah, { segarkan: false })
-      } catch (err) {
-        gagalStok.push(`${item.nama} −${item.jumlah} ${item.satuan || ''} (${err.message})`)
-      }
-    }
-    let gagalPoin = null
-    try {
-      await prosesPoin(
-        {
-          nomorHP: nomorHPBersih,
-          nama: isiRiwayat.nama_pelanggan,
-          tanggalISO: hariIniISO(),
-          riwayatId: hasilRiwayat.id,
-          poinDigunakan: poinDigunakanNum,
-          totalBayarSetelahDiskon: totalBayarBersih,
-          sudahLunas: sisaCart <= 0,
-        },
-        { segarkan: false },
-      )
-    } catch (err) {
-      gagalPoin = err.message
-    }
-
-    // LANGKAH 3 — ambil ulang data SEKALI di akhir (dulu: tiap barang mengambil ulang seluruh katalog)
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['riwayat'] }),
-      queryClient.invalidateQueries({ queryKey: ['barang'] }),
-      queryClient.invalidateQueries({ queryKey: ['poin_ledger'] }),
-    ]).catch(() => {})
     setSaving(false)
 
     const infoPoin =
       nomorHPBersih === '-'
         ? ''
         : `\n\n🎁 Poin digunakan: ${poinDigunakanNum}\n🎁 Poin didapat: ${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}`
-    if (gagalStok.length > 0 || gagalPoin) {
-      let pesan = `⚠️ Transaksi ${hasilRiwayat.noTransaksi || ''} TERSIMPAN — jangan disimpan lagi.\nTapi ada yang gagal:`
-      if (gagalStok.length > 0) pesan += `\n\n📦 Stok ini GAGAL dikurangi — cek di Katalog:\n- ${gagalStok.join('\n- ')}`
-      if (gagalPoin) pesan += `\n\n🎁 Poin GAGAL diproses (${gagalPoin}) — cek saldo poin pelanggan.`
-      notify(pesan, 'error', { lama: 15000 })
-    } else {
-      notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
-    }
+    notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
   }
 
   const dataTampil = useMemo(() => {
@@ -756,7 +729,7 @@ export default function TransaksiPage({ awal = null }) {
         : '⚠️ Hapus riwayat ini?',
     )
     if (!ok) return
-    // Bar "Menyimpan…" & penghalang ketukan sejak awal (langkah pertama cuma baca poin)
+    // Bar "Menyimpan…" & penghalang ketukan sejak awal
     const selesai = mulaiSesiSimpan()
     try {
       await hapusLangkah(r, items)
@@ -766,29 +739,31 @@ export default function TransaksiPage({ awal = null }) {
   }
 
   async function hapusLangkah(r, items) {
+    // Satu langkah database: poin dibatalkan + riwayat dihapus + stok dikembalikan (semua atau tidak sama sekali)
+    const tglHariIni = hariIniISO()
+    let hasil
     try {
-      await batalkanPoinUntukRiwayat(r.id)
-      await hapusRiwayat(r.id)
+      hasil = await hapusTransaksi(r.id, tglHariIni, tambahMasaBerlaku(tglHariIni))
     } catch (err) {
-      notify('❌ Gagal menghapus di cloud: ' + err.message, 'error')
+      notify(
+        gagalKoneksi(err)
+          ? '❌ Gagal menghapus — koneksi internet bermasalah. Cek internet, lalu coba lagi.'
+          : '❌ Transaksi TIDAK dihapus (belum ada yang berubah):\n' + err.message,
+        'error',
+        { lama: 8000 },
+      )
       return
     }
-
-    // Kembalikan stok SETELAH riwayat terhapus — kalau urutannya dibalik dan hapusnya gagal,
-    // stok sudah terlanjur bertambah dan menghapus ulang bakal menambah stok dua kali.
-    const gagal = []
-    for (const item of items) {
-      try {
-        await jualBarang(item.kode, -item.jumlah)
-      } catch (err) {
-        gagal.push(`${item.nama} (${err.message})`)
-      }
+    if (!hasil?.terhapus) {
+      notify('ⓘ Transaksi ini sudah terhapus sebelumnya.')
+      return
     }
-    if (gagal.length > 0) {
-      notify(`⚠️ Riwayat terhapus, tapi stok ini GAGAL dikembalikan — cek manual di Katalog:\n- ${gagal.join('\n- ')}`, 'error')
-    } else if (items.length > 0) {
-      notify(`✅ Riwayat dihapus & stok dikembalikan:\n${items.map((i) => `- ${i.nama} +${i.jumlah} ${i.satuan || ''}`).join('\n')}`)
-    }
+    const terlewat = hasil.barang_terlewat || []
+    const dikembalikan = items.filter((i) => !terlewat.includes(i.nama))
+    let pesan = '✅ Riwayat dihapus'
+    if (dikembalikan.length > 0) pesan += ` & stok dikembalikan:\n${dikembalikan.map((i) => `- ${i.nama} +${i.jumlah} ${i.satuan || ''}`).join('\n')}`
+    if (terlewat.length > 0) pesan += `\n\nⓘ Sudah tidak ada di Katalog (stok nggak dikembalikan):\n- ${terlewat.join('\n- ')}`
+    notify(pesan, 'success', { lama: terlewat.length > 0 ? 8000 : 3500 })
   }
 
   // Pakai id (bukan urutan baris) — urutan bisa bergeser kalau ada transaksi baru masuk dari HP lain.
@@ -1921,4 +1896,10 @@ function buatIdAcak() {
   b[8] = (b[8] & 0x3f) | 0x80
   const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+// Error karena koneksi (permintaan nggak sampai / jawaban hilang) vs ditolak database (mis. barang
+// sudah dihapus, poin nggak cukup). Chrome: "Failed to fetch", Safari/iPhone: "Load failed", Firefox: "NetworkError…".
+function gagalKoneksi(err) {
+  return /failed to fetch|load failed|networkerror|network request failed/i.test(String(err?.message || err))
 }

@@ -7,6 +7,17 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-23',
+    tanggal: '23 Desember 2026',
+    item: [
+      { teks: '💾 Simpan & hapus transaksi sekarang SATU langkah: transaksi, stok & poin tersimpan bersamaan — atau tidak sama sekali kalau gagal. Nggak ada lagi "tersimpan tapi stok gagal". Muncul "❌ Gagal…" → belum ada yang berubah, aman dicoba lagi. Simpan juga lebih cepat kalau barangnya banyak.' },
+      { teks: '📊 Ketuk kartu "Transaksi Hari Ini" di Beranda → langsung buka Riwayat transaksi hari ini.' },
+      { teks: '⏳ Riwayat: tombol "Belum Lunas" buat lihat semua transaksi yang belum dibayar penuh (semua periode), lengkap dengan total sisa yang harus ditagih. Bisa langsung 💰 Lunasi dari situ.' },
+      { teks: '📋 Detail Transaksi lebih rapi seperti nota: status Lunas/Belum Lunas di atas, rincian jasa & barang dengan harga, diskon poin, total, dan sisa bayar.' },
+      { teks: '🎁 Poin di Detail Transaksi sekarang sesuai kenyataan: transaksi Belum Lunas tampil "masuk setelah lunas" (poin baru masuk saat dibayar penuh).' },
+    ],
+  },
+  {
     versi: '2026-12-20',
     tanggal: '20 Desember 2026',
     item: [
