@@ -6,7 +6,7 @@ import { useStaffQuery } from '../hooks/useStaff'
 import { useAbsensiQuery } from '../hooks/useAbsensi'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah } from '../lib/format'
-import { ModalBelumDibayar, hitungPiutang } from '../components/common/Piutang'
+import { hitungPiutang } from '../components/common/Piutang'
 import { linkWhatsApp } from '../lib/whatsapp'
 import { SHOP } from '../lib/shopInfo'
 
@@ -55,7 +55,6 @@ export default function Dashboard({ onNavigate }) {
   const { data: pembelian = [] } = usePembelianQuery(pemilik)
 
   const hariIni = useHariIni()
-  const [bukaPiutang, setBukaPiutang] = useState(false)
   const tglHariIni = new Date(hariIni + 'T00:00:00')
 
   const transaksiHariIni = useMemo(() => riwayat.filter((r) => isoTanggal(ambilTanggalDariTeks(r.tgl) || new Date(0)) === hariIni), [riwayat, hariIni])
@@ -117,7 +116,7 @@ export default function Dashboard({ onNavigate }) {
             label="⏳ Belum Dibayar"
             nilai={formatRupiah(piutang.totalSemua)}
             sub={piutang.jumlahSemua > 0 ? `${piutang.jumlahSemua} transaksi · ketuk buat tagih / lunasi` : 'semua lunas ✅'}
-            onClick={() => setBukaPiutang(true)}
+            onClick={() => onNavigate?.('transaksi', 'riwayat-belum-lunas')} // Riwayat + filter ⏳ Belum Lunas
           />
         ) : (
           <KartuAtas
@@ -195,13 +194,6 @@ export default function Dashboard({ onNavigate }) {
         )}
       </div>
 
-      {bukaPiutang && piutang && (
-        <ModalBelumDibayar
-          piutang={piutang}
-          labelBulanIni={`${BULAN_PANJANG[tglHariIni.getMonth()]} ${tglHariIni.getFullYear()}`}
-          onClose={() => setBukaPiutang(false)}
-        />
-      )}
     </div>
   )
 }

@@ -15,6 +15,7 @@ import AksiPemilik from '../components/common/AksiPemilik'
 import FilterPeriode, { labelPeriode } from '../components/common/FilterPeriode'
 import BarTab from '../components/common/BarTab'
 import { CARA_BAYAR, ikonCaraBayar, FormPelunasan, useCatatPelunasan, pesanPelunasan } from '../components/common/Pelunasan'
+import { linkTagihWA } from '../components/common/Piutang'
 import InputHapus from '../components/common/InputHapus'
 
 const FORM_KOSONG = {
@@ -143,9 +144,10 @@ export default function TransaksiPage({ awal = null }) {
   const [baruDisimpan, setBaruDisimpan] = useState(null) // transaksi yang barusan disimpan → tombol cetak / WA nota
 
   // Halaman dipecah 2 tab: input transaksi baru & riwayat. Tiap masuk Transaksi mulai dari Input.
-  // awal 'riwayat-hari-ini' (dari kartu Transaksi Hari Ini di Beranda) → buka Riwayat, periode hari ini
+  // Dibuka dari kartu Beranda: 'riwayat-hari-ini' → Riwayat periode hari ini;
+  // 'riwayat-belum-lunas' → Riwayat dengan filter ⏳ Belum Lunas menyala.
   const dariKartuHariIni = awal === 'riwayat-hari-ini'
-  const [tabTransaksi, setTabTransaksi] = useState(dariKartuHariIni ? 'riwayat' : 'input') // 'input' | 'riwayat'
+  const [tabTransaksi, setTabTransaksi] = useState(awal?.startsWith('riwayat') ? 'riwayat' : 'input') // 'input' | 'riwayat'
   useEffect(() => {
     const el = refBayar.current
     if (!el) return undefined
@@ -161,7 +163,7 @@ export default function TransaksiPage({ awal = null }) {
   const [bukaRincian, setBukaRincian] = useState(false)
   // ⏳ Belum Lunas: tampilkan cuma transaksi yang masih ada sisa bayar, dari SEMUA periode
   // (utang bulan lalu tetap harus ditagih). Bisa digabung dengan kata kunci cari.
-  const [hanyaBelumLunas, setHanyaBelumLunas] = useState(false)
+  const [hanyaBelumLunas, setHanyaBelumLunas] = useState(awal === 'riwayat-belum-lunas')
   const [filterDari, setFilterDari] = useState(dariKartuHariIni ? hariIniISO() : awalBulanIniISO())
   const [filterSampai, setFilterSampai] = useState(hariIniISO())
   const [detailId, setDetailId] = useState(null)
@@ -686,7 +688,11 @@ export default function TransaksiPage({ awal = null }) {
     // Lagi mencari (nama/plat/HP) → cari di SEMUA periode: biasanya yang dicari "pelanggan ini kapan
     // terakhir datang", dan kalau ikut dibatasi bulan ini, pelanggan bulan lalu kelihatan seperti nggak ada.
     // Filter tanggal yang dipilih tetap diingat, berlaku lagi begitu kata kunci dihapus.
-    if (hanyaBelumLunas) d = d.filter((r) => (r.sisaBayar || 0) > 0)
+    // Belum Lunas: yang PALING LAMA dulu (paling perlu ditagih), diurutkan dari tanggal transaksi
+    if (hanyaBelumLunas) {
+      const waktu = (r) => ambilTanggalDariTeks(r.tgl)?.getTime() ?? 0
+      d = d.filter((r) => (r.sisaBayar || 0) > 0).reverse().sort((a, b) => waktu(a) - waktu(b))
+    }
     if (!kata && !hanyaBelumLunas && (filterDari || filterSampai)) {
       // 'YYYY-MM-DD' tanpa jam dibaca JS sebagai UTC (jam 07:00/08:00 waktu Indonesia), jadi
       // transaksi di hari "Dari" sendiri ikut tersaring — tambah T00:00 biar dibaca waktu lokal.
@@ -1024,16 +1030,45 @@ export default function TransaksiPage({ awal = null }) {
             · boleh lebih dari satu · maks. {MAX_PERSEN_MEKANIK}%
           </small>
         </h3>
-        <div style={{ position: 'relative' }}>
-          <InputHapus
-            placeholder="🔍 Cari/Pilih Mekanik..."
-            value={mekanikCari}
-            onChange={(e) => { setMekanikCari(e.target.value); setSaranMekanikAktif(true) }}
-            onFocus={() => setSaranMekanikAktif(true)}
-            onBlur={() => setTimeout(() => setSaranMekanikAktif(false), 150)}
-          />
-          {saranMekanikAktif && saranMekanik.length > 0 && <SaranMekanikBox saranMekanik={saranMekanik} onPilih={pilihMekanik} />}
-        </div>
+        {/* Semua mekanik aktif jadi tombol (ketuk = pilih, ketuk lagi = batal). Kolom cari cuma muncul
+            kalau mekaniknya banyak (> BATAS_TOMBOL_MEKANIK) — kalau sedikit, tombolnya sudah kelihatan semua. */}
+        {mekanikAktif.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {mekanikAktif.map((s) => {
+              const dipilih = keranjangMekanik.some((m) => m.nama === s.nama)
+              return (
+                <button
+                  key={s.nama}
+                  type="button"
+                  aria-pressed={dipilih}
+                  onClick={() => (dipilih ? hapusMekanikDariKeranjang(s.nama) : pilihMekanik(s))}
+                  style={{
+                    border: '1px solid ' + (dipilih ? '#2563eb' : '#d1d5db'), borderRadius: 999, padding: '6px 12px', minHeight: 36,
+                    background: dipilih ? '#dbeafe' : 'white', color: dipilih ? '#1d4ed8' : '#1e293b', fontSize: 13,
+                    fontWeight: dipilih ? 700 : 500, cursor: 'pointer', maxWidth: '100%',
+                  }}
+                >
+                  {dipilih ? '✓ ' : ''}{s.nama}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {mekanikAktif.length === 0 && (
+          <p style={{ margin: '0 0 8px', fontSize: 13, color: '#888' }}>Belum ada mekanik aktif — atur di 👤 Staff.</p>
+        )}
+        {mekanikAktif.length > BATAS_TOMBOL_MEKANIK && (
+          <div style={{ position: 'relative' }}>
+            <InputHapus
+              placeholder="🔍 Cari/Pilih Mekanik..."
+              value={mekanikCari}
+              onChange={(e) => { setMekanikCari(e.target.value); setSaranMekanikAktif(true) }}
+              onFocus={() => setSaranMekanikAktif(true)}
+              onBlur={() => setTimeout(() => setSaranMekanikAktif(false), 150)}
+            />
+            {saranMekanikAktif && saranMekanik.length > 0 && <SaranMekanikBox saranMekanik={saranMekanik} onPilih={pilihMekanik} />}
+          </div>
+        )}
 
         {keranjangMekanik.length > 0 && (
           <div style={DAFTAR_KERANJANG}>
@@ -1322,7 +1357,9 @@ export default function TransaksiPage({ awal = null }) {
           )}
         </div>
 
-        <div className="table-scroll">
+        {/* Daftar ikut gulir halaman (bukan kotak gulir sendiri setinggi 60% layar): di HP, kotak gulir di dalam
+            halaman bikin kartu terakhir nyangkut di balik menu bawah sampai halamannya ikut digulir. */}
+        <div className="table-scroll" style={{ maxHeight: 'none', overflowY: 'visible' }}>
           {isLoading && <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>Memuat...</p>}
           {!isLoading && dataTampil.length === 0 && (
             <p style={{ padding: 12, margin: 0, color: '#888', textAlign: 'center' }}>
@@ -1343,7 +1380,12 @@ export default function TransaksiPage({ awal = null }) {
                 )
               }
               onHapus={() => hapus(r)}
-              linkWA={linkWhatsApp(r.nomorHP, teksNotaWA(r, r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined))}
+              linkWA={
+                // Filter ⏳ Belum Lunas → 💬 WA kirim pesan tagihan sisa bayar; selain itu kirim nota
+                hanyaBelumLunas && (r.sisaBayar || 0) > 0
+                  ? linkTagihWA(r)
+                  : linkWhatsApp(r.nomorHP, teksNotaWA(r, r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined))
+              }
             />
           ))}
         </div>
@@ -1424,6 +1466,8 @@ export default function TransaksiPage({ awal = null }) {
 const TINGGI_SARAN = 200
 
 // Berhenti mengetik No. HP selama ini → baru daftar saran / tombol motor / isi otomatis muncul.
+// Mekanik aktif sebanyak ini atau kurang → cukup tombol; lebih dari ini → kolom cari ikut muncul
+const BATAS_TOMBOL_MEKANIK = 8
 const JEDA_KETIK_HP = 400
 
 const kunciPlat = (plat) => (plat || '').replace(/\s+/g, '').toUpperCase()
@@ -1552,6 +1596,9 @@ function DetailTransaksi({ r, poinLedger }) {
     </div>
   )
 
+  const judulKelompok = (label, subtotal) =>
+    baris(label, formatRupiah(subtotal), { fontSize: 12, fontWeight: 700, color: '#64748b', letterSpacing: 0.3 })
+
   const jasa = (r.jasaItems || []).length > 0
     ? r.jasaItems.map((j) => ({ nama: j.nama, harga: j.harga || 0 }))
     : ada(r.namaJasa) || (r.biayaJasa || 0) > 0 ? [{ nama: ada(r.namaJasa) ? r.namaJasa : 'Jasa', harga: r.biayaJasa || 0 }] : []
@@ -1596,10 +1643,21 @@ function DetailTransaksi({ r, poinLedger }) {
       {ada(r.namaMekanik) && <div>🔧 Mekanik: {r.namaMekanik}</div>}
 
       <div style={garis} />
-      {jasa.map((j, i) => <div key={'j' + i}>{baris(j.nama, formatRupiah(j.harga))}</div>)}
-      {barang.map((x, i) => <div key={'b' + i}>{baris(`${x.nama} × ${x.jumlah}`, formatRupiah(x.subtotal || 0))}</div>)}
+      {/* Rincian dikelompokkan: 🔧 JASA lalu 📦 BARANG, masing-masing judul kecil + subtotal, isinya menjorok */}
+      {jasa.length > 0 && (
+        <>
+          {judulKelompok('🔧 JASA', jasa.reduce((n, j) => n + j.harga, 0))}
+          {jasa.map((j, i) => <div key={'j' + i}>{baris(j.nama, formatRupiah(j.harga), { paddingLeft: 14 })}</div>)}
+        </>
+      )}
+      {barang.length > 0 && (
+        <div style={{ marginTop: jasa.length > 0 ? 8 : 0 }}>
+          {judulKelompok('📦 BARANG', barang.reduce((n, x) => n + (x.subtotal || 0), 0))}
+          {barang.map((x, i) => <div key={'b' + i}>{baris(`${x.nama} × ${x.jumlah}`, formatRupiah(x.subtotal || 0), { paddingLeft: 14 })}</div>)}
+        </div>
+      )}
       {jasa.length === 0 && barang.length === 0 && <div style={{ color: '#94a3b8' }}>(tidak ada rincian)</div>}
-      {(r.diskonPoin || 0) > 0 && baris('🎁 Diskon poin', '−' + formatRupiah(r.diskonPoin), { color: '#dc2626' })}
+      {(r.diskonPoin || 0) > 0 && baris('🎁 Diskon poin', '−' + formatRupiah(r.diskonPoin), { color: '#dc2626', marginTop: 8 })}
 
       <div style={garis} />
       {baris(<b>TOTAL</b>, <b style={{ fontSize: 17 }}>{formatRupiah(r.totalBayar || 0)}</b>)}

@@ -37,7 +37,8 @@ export function hitungPiutang(riwayat, bulan) {
   }
 }
 
-function linkTagihWA(r) {
+// Dipakai juga di 🛒 Riwayat (filter ⏳ Belum Lunas): tombol 💬 WA kirim pesan tagihan, bukan nota.
+export function linkTagihWA(r) {
   const nomor = nomorWhatsApp(r.nomorHP)
   if (!nomor) return null
   const nama = (r.namaPelanggan || '').trim()

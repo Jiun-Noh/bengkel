@@ -162,7 +162,7 @@ export default function StaffPage() {
               placeholder="Nama Lengkap"
               value={form.nama}
               onChange={(e) => setForm((f) => ({ ...f, nama: kapitalNama(e.target.value) }))}
-              autoFocus
+              autoFocus={!editingKode} // Tambah → langsung ketik nama; Ubah → jangan (keyboard HP nutup form)
             />
           </div>
           <div className="field">

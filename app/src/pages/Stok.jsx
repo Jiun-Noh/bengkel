@@ -297,7 +297,7 @@ function BarangSection({ onRestock }) {
         <form className="card" onSubmit={submit}>
           <div className="field">
             <label>Kode Barang</label>
-            <input value={form.kode} onChange={(e) => ubahKode(e.target.value)} readOnly={!!editingKode} placeholder="Kode Barang" autoFocus />
+            <input value={form.kode} onChange={(e) => ubahKode(e.target.value)} readOnly={!!editingKode} placeholder="Kode Barang" autoFocus={!editingKode} />
           </div>
           <div className="field">
             <label>Nama Barang</label>
@@ -636,7 +636,7 @@ function JasaSection() {
               value={form.nama}
               onChange={(e) => setForm((f) => ({ ...f, nama: e.target.value }))}
               placeholder="Contoh: Ganti Oli Matic"
-              autoFocus
+              autoFocus={!editingId} // cuma waktu Tambah Jasa
             />
           </div>
           <div className="field">

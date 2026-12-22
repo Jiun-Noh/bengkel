@@ -292,7 +292,8 @@ th {
 .app-main {
   max-width: 900px;
   margin: 0 auto;
-  padding: 14px 12px 88px;
+  /* bawah: setinggi menu bawah (+ garis home iPhone) + sedikit ruang, biar isi paling bawah nggak ketutup */
+  padding: 14px 12px calc(88px + env(safe-area-inset-bottom));
   min-height: calc(100vh - 56px);
 }
 
@@ -445,6 +446,18 @@ body.mengetik .bar-bayar {
   .modal-box {
     border-radius: 14px;
   }
+}
+
+/* Judul popup (judul + ✕) nempel di atas waktu isinya digulir — lihat Modal.jsx.
+   top/margin negatif = padding .modal-box, supaya judul nempel rapat ke tepi atas kotak. */
+.modal-judul {
+  position: sticky;
+  top: -20px;
+  z-index: 2;
+  margin: -20px -20px 12px;
+  padding: 16px 20px 10px;
+  background: white;
+  border-bottom: 1px solid #f1f5f9;
 }
 
 .summary-grid {
