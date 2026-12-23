@@ -41,29 +41,6 @@ export function useRiwayatMutations() {
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['riwayat'] })
 
-  // baris.id boleh diisi dari aplikasi (lihat selesaikanTransaksi): kalau Simpan ditekan ulang setelah
-  // koneksi putus padahal baris sebenarnya SUDAH masuk, insert kedua ditolak (id sama) → ambil baris
-  // yang sudah ada, bukan bikin transaksi dobel.
-  async function tambahRiwayat(baris, { segarkan = true } = {}) {
-    let { data, error } = await db.from('riwayat').insert(baris).select().single()
-    if (error && error.code === '23505' && baris.id) {
-      const ada = await db.from('riwayat').select().eq('id', baris.id).maybeSingle()
-      if (ada.data) {
-        data = ada.data
-        error = null
-      }
-    }
-    if (error) throw error
-    if (segarkan) await invalidate()
-    return kolomRiwayatKeInternal(data)
-  }
-
-  async function hapusRiwayat(id) {
-    const { error } = await db.from('riwayat').delete().eq('id', id)
-    if (error) throw error
-    await invalidate()
-  }
-
   async function ubahRiwayat(id, kolom) {
     const { error } = await db.from('riwayat').update(kolom).eq('id', id)
     if (error) throw error
@@ -89,9 +66,31 @@ export function useRiwayatMutations() {
     return data
   }
 
+  // Catat pelunasan dalam SATU langkah database (sisa bayar + poin kalau baru lunas) —
+  // lihat sql/migrasi_pelunasan_atomik.sql. Hasil: baris riwayat + { berubah, poin_masuk }.
+  // berubah = true → sisa bayar di database sudah beda dari yang dilihat (mis. sudah tercatat
+  // sebelumnya) → tidak ada yang diubah.
+  async function catatPelunasan(id, sisaSebelum, nominal, caraBayar, poin) {
+    const { data, error } = await db.rpc('catat_pelunasan', {
+      p_id: id, p_sisa_sebelum: sisaSebelum, p_nominal: nominal, p_cara_bayar: caraBayar, p_poin: poin,
+    })
+    if (error) throw error
+    await segarkanTerkait()
+    return data
+  }
+
+  // Klaim poin susulan (pasang No. HP + poin kalau sudah lunas) dalam SATU langkah database.
+  // Hasil: baris riwayat + { sudah_ada, poin_masuk }.
+  async function klaimPoin(id, hp, nama, poin) {
+    const { data, error } = await db.rpc('klaim_poin', { p_id: id, p_hp: hp, p_nama: nama, p_poin: poin })
+    if (error) throw error
+    await segarkanTerkait()
+    return data
+  }
+
   // Transaksi mengubah riwayat, stok barang & poin sekaligus → ambil ulang ketiganya (paralel, sekali)
   const segarkanTerkait = () =>
     Promise.all(['riwayat', 'barang', 'poin_ledger'].map((k) => queryClient.invalidateQueries({ queryKey: [k] }))).catch(() => {})
 
-  return { simpanTransaksi, hapusTransaksi, tambahRiwayat, hapusRiwayat, ubahRiwayat }
+  return { simpanTransaksi, hapusTransaksi, catatPelunasan, klaimPoin, ubahRiwayat }
 }

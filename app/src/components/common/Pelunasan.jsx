@@ -3,7 +3,8 @@
 // (termasuk poin yang baru masuk pas transaksi jadi lunas).
 import { useState } from 'react'
 import { useRiwayatMutations } from '../../hooks/useRiwayat'
-import { usePoinMutations } from '../../hooks/usePoin'
+import { hitungPoinDidapat, tambahMasaBerlaku } from '../../hooks/usePoin'
+import { rapikanHP } from '../../lib/whatsapp'
 import { formatRupiah } from '../../lib/format'
 
 export const CARA_BAYAR = ['Tunai', 'QRIS', 'Transfer', 'Kartu Debit', 'Kartu Kredit']
@@ -16,27 +17,38 @@ function hariIniISO() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-// catat(r, nominal, caraBayar) → simpan pembayaran; kalau transaksi jadi lunas, poinnya dikreditkan.
-// Mengembalikan sisa bayar yang baru. Error dilempar ke pemanggil (buat ditampilkan).
+// catat(r, nominal, caraBayar) → simpan pembayaran; kalau transaksi jadi lunas, poinnya ikut masuk —
+// semuanya SATU langkah database (catat_pelunasan). Mengembalikan sisa bayar yang baru.
+// Error dilempar ke pemanggil (buat ditampilkan).
 export function useCatatPelunasan() {
-  const { ubahRiwayat } = useRiwayatMutations()
-  const { earnPoinSaatLunas } = usePoinMutations()
+  const { catatPelunasan } = useRiwayatMutations()
   return async function catat(r, nominal, caraBayar) {
-    const uangBaru = (r.uangdibayarkan || 0) + nominal
-    const sisaSebelum = r.sisaBayar || 0
-    const sisaBaru = Math.max(0, sisaSebelum - nominal)
-    await ubahRiwayat(r.id, { uangdibayarkan: uangBaru, sisa_bayar: sisaBaru, cara_bayar: caraBayar })
-    // Poin baru dikreditkan pas transaksi ini LUNAS buat pertama kalinya (belum lunas → lunas).
-    if (sisaSebelum > 0 && sisaBaru <= 0) {
-      await earnPoinSaatLunas({
-        nomorHP: r.nomorHP,
+    const hariIni = hariIniISO()
+    let hasil
+    try {
+      hasil = await catatPelunasan(r.id, r.sisaBayar || 0, nominal, caraBayar, {
+        nomor_hp: rapikanHP(r.nomorHP) || null,
         nama: r.namaPelanggan,
-        tanggalISO: hariIniISO(),
-        riwayatId: r.id,
-        totalBayarSetelahDiskon: r.totalBayar,
+        tanggal: hariIni,
+        didapat: hitungPoinDidapat(r.totalBayar),
+        kadaluarsa: tambahMasaBerlaku(hariIni),
       })
+    } catch (err) {
+      if (!/failed to fetch|load failed|networkerror|network request failed/i.test(err?.message || '')) throw err
+      // Koneksi putus: bisa jadi database SUDAH mencatat, cuma jawabannya nggak sampai. Data di layar
+      // sengaja TIDAK diambil ulang di sini: kalau tombol ditekan lagi, database membandingkan dengan sisa
+      // bayar yang lama → kalau ternyata sudah tercatat, ditolak (berubah) dan nggak tercatat dua kali.
+      throw new Error('koneksi internet bermasalah. Pembayaran mungkin sudah tercatat — tekan lagi untuk memastikan (aman, nggak akan tercatat dua kali).')
     }
-    return sisaBaru
+    if (hasil.berubah) {
+      // Sisa bayar di database sudah beda dari yang tampil → mungkin pelunasan ini SUDAH tercatat
+      // (ditekan ulang setelah koneksi putus) atau dicatat dari HP lain. Nggak ada yang diubah.
+      throw new Error(
+        `Pembayaran TIDAK dicatat — sisa bayar transaksi ini sudah berubah (sekarang ${formatRupiah(hasil.sisa_bayar || 0)}). ` +
+          'Mungkin sudah tercatat sebelumnya. Cek lagi sebelum mencatat ulang.',
+      )
+    }
+    return hasil.sisa_bayar || 0
   }
 }
 

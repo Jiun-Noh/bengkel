@@ -3,7 +3,7 @@ import { useBarangQuery } from '../hooks/useBarang'
 import { useJasaQuery } from '../hooks/useJasa'
 import { useRiwayatQuery, useRiwayatMutations } from '../hooks/useRiwayat'
 import { useStaffQuery } from '../hooks/useStaff'
-import { usePoinLedgerQuery, usePoinMutations, hitungSaldoPoin, hitungPoinDidapat, tambahMasaBerlaku, NILAI_RUPIAH_PER_POIN, MIN_POIN_PAKAI } from '../hooks/usePoin'
+import { usePoinLedgerQuery, hitungSaldoPoin, hitungPoinDidapat, tambahMasaBerlaku, NILAI_RUPIAH_PER_POIN, MIN_POIN_PAKAI } from '../hooks/usePoin'
 import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
@@ -97,8 +97,7 @@ export default function TransaksiPage({ awal = null }) {
   const { data: riwayat = [], isLoading } = useRiwayatQuery(true)
   const { data: staffList = [] } = useStaffQuery(true)
   const { data: poinLedger = [] } = usePoinLedgerQuery(true)
-  const { simpanTransaksi, hapusTransaksi, ubahRiwayat } = useRiwayatMutations()
-  const { earnPoinSaatLunas } = usePoinMutations()
+  const { simpanTransaksi, hapusTransaksi, klaimPoin, ubahRiwayat } = useRiwayatMutations()
   const catatPelunasan = useCatatPelunasan()
   const { notify, confirm } = useUI()
   const { profil } = useAuth()
@@ -1408,27 +1407,24 @@ export default function TransaksiPage({ awal = null }) {
           onKlaimPoin={async (hpMentah, namaBaru) => {
             const hpBaru = rapikanHP(hpMentah)
             const lunas = (editRiwayat.sisaBayar || 0) <= 0
-            const kolom = { nomor_hp: hpBaru }
-            if (namaBaru && isPelangganUmum(editRiwayat.namaPelanggan)) kolom.nama_pelanggan = namaBaru
+            // Masa berlaku dihitung dari tanggal transaksi, bukan hari klaim.
+            const tgl = tanggalISO(ambilTanggalDariTeks(editRiwayat.tgl) || new Date())
+            const poin = hitungPoinDidapat(editRiwayat.totalBayar)
             try {
-              await ubahRiwayat(editRiwayat.id, kolom)
-              // Belum lunas → cukup pasang No. HP; poinnya nanti masuk sendiri pas pelunasan.
-              if (lunas) {
-                // Masa berlaku dihitung dari tanggal transaksi, bukan hari klaim.
-                const tgl = ambilTanggalDariTeks(editRiwayat.tgl) || new Date()
-                await earnPoinSaatLunas({
-                  nomorHP: hpBaru,
-                  nama: kolom.nama_pelanggan || editRiwayat.namaPelanggan,
-                  tanggalISO: tanggalISO(tgl),
-                  riwayatId: editRiwayat.id,
-                  totalBayarSetelahDiskon: editRiwayat.totalBayar,
-                })
-              }
-              const poin = hitungPoinDidapat(editRiwayat.totalBayar)
+              // Satu langkah database: pasang No. HP (+ nama) dan, kalau sudah lunas, poinnya langsung masuk.
+              // Belum lunas → cuma No. HP; poinnya nanti masuk sendiri pas pelunasan.
+              const hasil = await klaimPoin(
+                editRiwayat.id,
+                hpBaru,
+                namaBaru && isPelangganUmum(editRiwayat.namaPelanggan) ? namaBaru : null,
+                { tanggal: tgl, didapat: poin, kadaluarsa: tambahMasaBerlaku(tgl) },
+              )
               notify(
-                lunas
-                  ? `✅ Poin susulan masuk!\n📱 ${hpBaru}\n🎁 +${poin} poin`
-                  : `✅ No. HP dipasang: ${hpBaru}\n🎁 ${poin} poin akan masuk setelah transaksi ini lunas.`,
+                hasil.sudah_ada
+                  ? 'ⓘ Poin transaksi ini sudah masuk sebelumnya — tidak ada yang diubah.'
+                  : lunas
+                    ? `✅ Poin susulan masuk!\n📱 ${hpBaru}\n🎁 +${poin} poin`
+                    : `✅ No. HP dipasang: ${hpBaru}\n🎁 ${poin} poin akan masuk setelah transaksi ini lunas.`,
               )
               setEditId(null)
             } catch (err) {

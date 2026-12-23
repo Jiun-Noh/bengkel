@@ -54,21 +54,6 @@ export function useBarangMutations() {
     await invalidate()
   }
 
-  // jumlah positif = terjual, negatif = dikembalikan (transaksi dihapus)
-  // { segarkan: false } → jangan ambil ulang daftar barang (pemanggil menyegarkan sekali di akhir)
-  async function jualBarang(kode, jumlah, { segarkan = true } = {}) {
-    const { error } = await db.rpc('jual_barang', { p_kode: kode, p_jumlah: jumlah })
-    if (error) throw error
-    if (segarkan) await invalidate()
-  }
-
-  // Tambah stok sekarang lewat 🛒 Pembelian (usePembelian). Ini cuma buat membatalkan entri
-  // restock lama (sebelum ada Pembelian) di Riwayat Restock.
-  async function batalRestock(kode, jumlah, tanggal) {
-    const { error } = await db.rpc('batal_restock_barang', { p_kode: kode, p_jumlah: jumlah, p_tanggal: tanggal })
-    if (error) throw error
-    await invalidate()
-  }
-
-  return { tambahBarang, ubahInfoBarang, hapusBarang, jualBarang, batalRestock }
+  // Stok berkurang/bertambah lewat fungsi database (simpan_transaksi, hapus_transaksi, 🛒 Pembelian).
+  return { tambahBarang, ubahInfoBarang, hapusBarang }
 }
