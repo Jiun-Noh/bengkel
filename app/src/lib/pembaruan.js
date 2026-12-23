@@ -7,6 +7,17 @@
 
 export const DAFTAR_PEMBARUAN = [
   {
+    versi: '2026-12-24',
+    tanggal: '24 Desember 2026',
+    item: [
+      { teks: '🧾 Nota (cetak & WhatsApp) lebih jelas: rincian 🔧 JASA dan 📦 BARANG dipisah, masing-masing dengan subtotal. "Total Bayar" diganti "Dibayar" biar nggak ketuker sama TOTAL, dan baris Plat/Motor nggak dicetak kalau kosong.' },
+      { teks: '🎁 Nota transaksi Belum Lunas sekarang menulis poin "(masuk setelah lunas)" — pelanggan nggak salah kira poinnya sudah masuk. Saldo poin di nota juga sudah benar.' },
+      { teks: '💰 Catat pelunasan sekarang SATU langkah: pembayaran & poin (kalau jadi lunas) tersimpan bersamaan. Internet putus waktu mencatat → tekan lagi, aman: pembayaran yang sama nggak akan tercatat dua kali (muncul "sisa bayar sudah berubah" kalau ternyata sudah tercatat).' },
+      { teks: '🎁 Klaim Poin Susulan juga satu langkah: No. HP & poinnya masuk bersamaan.', untuk: 'pemilik' },
+      { teks: '📋 Tombol 📋 di Katalog sekarang "Riwayat Barang": sisa / terjual / masuk, daftar PENJUALAN barang itu (kapan, siapa, berapa), dan stok masuk (dilipat). Batalkan stok masuk sekarang lewat 🛒 Pembelian.', untuk: 'pemilik' },
+    ],
+  },
+  {
     versi: '2026-12-23',
     tanggal: '23 Desember 2026',
     item: [
