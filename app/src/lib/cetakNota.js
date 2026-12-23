@@ -56,7 +56,10 @@ export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
   nota += `<p>Tanggal: ${data.tgl}</p>`
   nota += `<p>Pelanggan: ${data.namaPelanggan}</p>`
   nota += `<p>HP: ${data.nomorHP || '-'}</p>`
-  nota += `<p>Plat/Motor: ${data.platKendaraan} / ${data.jenisMotor}</p>`
+  // Plat/motor kosong ("-") nggak usah dicetak "- / -" — cuma bagian yang ada
+  const plat = data.platKendaraan && data.platKendaraan !== '-' ? data.platKendaraan : ''
+  const motor = data.jenisMotor && data.jenisMotor !== '-' ? data.jenisMotor : ''
+  if (plat || motor) nota += `<p>Plat/Motor: ${[plat, motor].filter(Boolean).join(' / ')}</p>`
   nota += `<div class="garis"></div>`
 
   nota += `<table>${baris('URAIAN', 'SUBTOTAL', true)}<tr><td colspan="2"><div class="garis"></div></td></tr>`
@@ -94,7 +97,7 @@ export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
   nota += baris('TOTAL', formatRupiah(data.totalBayar), true)
 
   if (data.uangdibayarkan > 0) {
-    nota += baris('Total Bayar', formatRupiah(data.uangdibayarkan))
+    nota += baris('Dibayar', formatRupiah(data.uangdibayarkan)) // bukan "Total Bayar" — gampang ketuker sama TOTAL
     nota += baris('Sisa Bayar', formatRupiah(data.sisaBayar))
   }
 
