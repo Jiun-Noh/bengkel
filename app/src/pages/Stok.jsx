@@ -11,6 +11,7 @@ import { GRID_KARTU, KARTU, TOMBOL_KARTU } from '../components/common/gayaKartu'
 import AksiPemilik from '../components/common/AksiPemilik'
 import PembelianSection, { buatDraftPembelian, hargaTerakhirPerKode, tambahKeDraft } from './Pembelian'
 import { usePembelianQuery } from '../hooks/usePembelian'
+import { useRiwayatQuery } from '../hooks/useRiwayat'
 import InputHapus from '../components/common/InputHapus'
 
 const STOK_MINIM = 3
@@ -95,7 +96,7 @@ function BarangSection({ onRestock }) {
       .forEach((p) => p.items.forEach((it) => (per[it.kode] = (per[it.kode] || 0) + (it.jumlah || 0))))
     return per
   }, [pembelian])
-  const { tambahBarang, ubahInfoBarang, hapusBarang, batalRestock } = useBarangMutations()
+  const { tambahBarang, ubahInfoBarang, hapusBarang } = useBarangMutations()
   const { notify, confirm } = useUI()
 
   const [mode, setMode] = useState('list') // 'list' | 'form'
@@ -257,18 +258,6 @@ function BarangSection({ onRestock }) {
       if (editingKode === kode) kembaliKeDaftar()
     } catch (err) {
       notify('❌ Gagal menghapus di cloud: ' + err.message, 'error')
-    }
-  }
-
-  async function revertRestock(b, index) {
-    const entry = b.riwayatRestock[index]
-    const ok = await confirm(`⚠️ Batalkan restock +${entry.jumlah} ${b.satuan || 'PCS'} (${entry.tanggal})?\nStok akan dikurangi kembali.`)
-    if (!ok) return
-    try {
-      await batalRestock(b.kode, entry.jumlah, entry.tanggal)
-      notify('✅ Restock dibatalkan, stok sudah disesuaikan.')
-    } catch (err) {
-      notify('❌ Gagal membatalkan di cloud: ' + err.message, 'error')
     }
   }
 
@@ -450,49 +439,111 @@ function BarangSection({ onRestock }) {
       </div>
 
       {barangRiwayat && (
-        <Modal title={`📋 Riwayat Restock — ${barangRiwayat.kode}`} onClose={() => setRiwayatKode(null)}>
-          <p>
-            <strong>{barangRiwayat.nama}</strong>
-          </p>
-          <p>📅 Stok Awal: {barangRiwayat.stokAwal || 0} {barangRiwayat.satuan || 'PCS'} {barangRiwayat.tanggalStokAwal && `(${barangRiwayat.tanggalStokAwal})`}</p>
-          <p>📦 Total Restock: {barangRiwayat.restock || 0} {barangRiwayat.satuan || 'PCS'}</p>
-          <p>❌ Terjual: {barangRiwayat.terjual || 0}</p>
-          <p>✅ Sisa Stok: {barangRiwayat.stok || 0}</p>
-          {barangRiwayat.riwayatRestock?.length > 0 && (
-            <>
-              <p style={{ marginTop: 12 }}>
-                <strong>📅 Detail Restock:</strong>
-              </p>
-              {barangRiwayat.riwayatRestock.map((r, i) => (
-                <div
-                  key={i}
-                  className="row"
-                  style={{ padding: '4px 0', borderBottom: '1px dashed #eee', justifyContent: 'space-between', alignItems: 'center' }}
-                >
-                  <span>
-                    {i + 1}. +{r.jumlah} {barangRiwayat.satuan || 'PCS'} — {r.tanggal}
-                    {r.stok_lama && (
-                      <span className="badge" style={{ display: 'block', width: 'fit-content', marginTop: 2, background: '#fef3c7', color: '#92400e' }} title="Masuk tanpa catatan belanja">
-                        📦 Stok lama (tanpa catatan belanja)
-                      </span>
-                    )}
-                  </span>
-                  {r.pembelian_id ? (
-                    <span style={{ fontSize: 12, color: '#888' }} title="Batalkan lewat daftar di 🛒 Pembelian">🛒 Pembelian</span>
-                  ) : (
-                    <button className="btn btn-red btn-sm" onClick={() => revertRestock(barangRiwayat, i)} title="Batalkan restock ini">
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-        </Modal>
+        <RiwayatBarang b={barangRiwayat} dipesan={dipesanPerKode[barangRiwayat.kode] || 0} onClose={() => setRiwayatKode(null)} />
       )}
 
       <Fab onClick={bukaTambah} title="Tambah Barang" />
     </div>
+  )
+}
+
+// 📋 Riwayat Barang (khusus pemilik): ringkasan stok + PENJUALAN barang ini (dari riwayat transaksi,
+// terbaru dulu) + stok masuk (dilipat). Stok cuma bisa masuk lewat 🛒 Pembelian, jadi di sini nggak ada
+// tombol batal — pembatalan lewat daftar Pembelian. Angka Terjual = kolom barang.terjual (bukan jumlah
+// daftar di bawah): transaksi lama dari sebelum aplikasi ini bisa saja nggak ada di riwayat.
+const PENJUALAN_PER_HALAMAN = 20
+
+function RiwayatBarang({ b, dipesan, onClose }) {
+  const { data: riwayat = [], isLoading } = useRiwayatQuery(true)
+  const [tampil, setTampil] = useState(PENJUALAN_PER_HALAMAN)
+  const satuan = b.satuan || 'PCS'
+
+  const penjualan = useMemo(() => {
+    const daftar = []
+    riwayat.forEach((r) => {
+      const cocok = (r.items || []).filter((it) => it.kode === b.kode)
+      if (!cocok.length) return
+      daftar.push({
+        id: r.id,
+        tanggal: (r.tgl || '').split(' ')[0],
+        inv: r.noTransaksi,
+        pelanggan: [r.namaPelanggan, r.platKendaraan].filter((x) => x && x !== '-').join(' · ') || 'Umum',
+        jumlah: cocok.reduce((n, it) => n + (it.jumlah || 0), 0),
+        subtotal: cocok.reduce((n, it) => n + (it.subtotal || 0), 0),
+      })
+    })
+    return daftar
+  }, [riwayat, b.kode])
+
+  const masuk = [...(b.riwayatRestock || [])].reverse() // terbaru dulu
+  const totalMasuk = (b.stokAwal || 0) + (b.restock || 0)
+
+  const kotakAngka = (label, nilai, warna, catatan) => (
+    <div style={{ flex: 1, textAlign: 'center', background: '#f8fafc', borderRadius: 8, padding: '8px 4px' }}>
+      <div style={{ fontSize: 12, color: '#64748b' }}>{label}</div>
+      <div style={{ fontSize: 20, fontWeight: 700, color: warna }}>{nilai}</div>
+      {catatan && <div style={{ fontSize: 11, color: '#6d28d9' }}>{catatan}</div>}
+    </div>
+  )
+
+  return (
+    <Modal title={`📋 ${b.nama}`} onClose={onClose}>
+      <div style={{ fontSize: 12, color: '#888', marginTop: -6, marginBottom: 10 }}>
+        {b.kode} · {satuan}{b.jenisMotor && b.jenisMotor !== '-' ? ` · 🏍️ ${b.jenisMotor}` : ''}
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        {kotakAngka('Sisa', b.stok || 0, (b.stok || 0) <= 0 ? '#dc2626' : (b.stok || 0) <= STOK_MINIM ? '#ea580c' : '#16a34a', dipesan > 0 ? `⏳ +${dipesan} dipesan` : null)}
+        {kotakAngka('Terjual', b.terjual || 0, '#1e293b')}
+        {kotakAngka('Masuk', totalMasuk, '#1e293b')}
+      </div>
+
+      <p style={{ margin: '14px 0 4px' }}>
+        <strong>🧾 Penjualan</strong> <span style={{ fontSize: 12, color: '#888' }}>(terbaru dulu)</span>
+      </p>
+      {isLoading && <p style={{ color: '#888', fontSize: 13 }}>Memuat…</p>}
+      {!isLoading && penjualan.length === 0 && <p style={{ color: '#888', fontSize: 13 }}>Belum ada penjualan tercatat.</p>}
+      {penjualan.slice(0, tampil).map((x) => (
+        <div key={x.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 0', borderBottom: '1px dashed #eee', fontSize: 13 }}>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            <div>
+              <b>{x.tanggal}</b>
+              {x.inv && <span style={{ color: '#888' }}> · {x.inv}</span>}
+            </div>
+            <div style={{ color: '#555' }}>{x.pelanggan}</div>
+          </div>
+          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+            <div><b>×{x.jumlah}</b></div>
+            <div style={{ color: '#555', whiteSpace: 'nowrap' }}>{formatRupiah(x.subtotal)}</div>
+          </div>
+        </div>
+      ))}
+      {penjualan.length > tampil && (
+        <button
+          type="button"
+          onClick={() => setTampil((n) => n + PENJUALAN_PER_HALAMAN)}
+          style={{ display: 'block', margin: '6px auto 0', border: 'none', background: 'none', color: '#2563eb', fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 0, padding: 8 }}
+        >
+          Lihat lebih ({penjualan.length - tampil} lagi) ▾
+        </button>
+      )}
+
+      {masuk.length > 0 && (
+        <details style={{ marginTop: 14 }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 700 }}>📦 Stok masuk ({masuk.length})</summary>
+          {masuk.map((r, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '5px 0', borderBottom: '1px dashed #eee', fontSize: 13 }}>
+              <span>
+                {(r.tanggal || '').split(' ')[0]} · <b>+{r.jumlah} {satuan}</b>
+              </span>
+              <span style={{ color: '#888', fontSize: 12, whiteSpace: 'nowrap' }}>
+                {r.pembelian_id ? '🛒 Pembelian' : r.stok_lama ? '📦 Stok lama' : '✋ Manual (lama)'}
+              </span>
+            </div>
+          ))}
+          <p style={{ fontSize: 12, color: '#888', margin: '6px 0 0' }}>ⓘ Batalkan stok masuk lewat 🛒 Pembelian › 📋 Riwayat.</p>
+        </details>
+      )}
+    </Modal>
   )
 }
 
@@ -529,7 +580,7 @@ function KartuBarang({ b, dipesan, pemilik, onRestock, onRiwayat, onUbah, onHapu
       {pemilik && (
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
           <button className="btn btn-sm" style={TOMBOL_KARTU} onClick={onRestock} title="Beli / tambah stok (🛒 Pembelian)">🔄</button>
-          <button className="btn btn-blue btn-sm" style={TOMBOL_KARTU} onClick={onRiwayat} title="Riwayat restock">📋</button>
+          <button className="btn btn-blue btn-sm" style={TOMBOL_KARTU} onClick={onRiwayat} title="Riwayat barang (penjualan & stok masuk)">📋</button>
           <button className="btn btn-orange btn-sm" style={TOMBOL_KARTU} onClick={onUbah} title="Ubah">✏️</button>
           <button className="btn btn-red btn-sm" style={TOMBOL_KARTU} onClick={onHapus} title="Hapus">🗑️</button>
         </div>
