@@ -61,18 +61,28 @@ export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
 
   nota += `<table>${baris('URAIAN', 'SUBTOTAL', true)}<tr><td colspan="2"><div class="garis"></div></td></tr>`
 
-  ;(data.items || []).forEach((i) => {
-    const hargaSatuan = i.hargaJual ?? (i.jumlah ? i.subtotal / i.jumlah : i.subtotal)
-    nota += `<tr><td colspan="2">${i.nama}</td></tr>`
-    nota += baris(`${i.jumlah} ${i.satuan} x <span class="nw">${formatRupiah(hargaSatuan)}</span>`, formatRupiah(i.subtotal))
-  })
+  // Dikelompokkan JASA → BARANG (sama dengan popup detail), tiap kelompok ada judul + subtotalnya.
+  // Judul cuma teks (tanpa emoji) — emoji jadi buram di printer thermal.
+  const jasa = (data.jasaItems || []).length > 0
+    ? data.jasaItems
+    : data.biayaJasa > 0 ? [{ nama: data.namaJasa || 'Jasa', harga: data.biayaJasa }] : []
+  const barang = data.items || []
 
-  if ((data.jasaItems || []).length > 0) {
-    data.jasaItems.forEach((j) => {
-      nota += baris(j.nama, formatRupiah(j.harga))
+  if (jasa.length > 0) {
+    nota += baris('JASA', formatRupiah(jasa.reduce((n, j) => n + (j.harga || 0), 0)), true)
+    jasa.forEach((j) => {
+      nota += baris(`&nbsp;&nbsp;${j.nama}`, formatRupiah(j.harga))
     })
-  } else if (data.biayaJasa > 0) {
-    nota += baris(data.namaJasa || 'Jasa', formatRupiah(data.biayaJasa))
+  }
+
+  if (barang.length > 0) {
+    if (jasa.length > 0) nota += `<tr><td colspan="2" style="height:6px"></td></tr>`
+    nota += baris('BARANG', formatRupiah(barang.reduce((n, i) => n + (i.subtotal || 0), 0)), true)
+    barang.forEach((i) => {
+      const hargaSatuan = i.hargaJual ?? (i.jumlah ? i.subtotal / i.jumlah : i.subtotal)
+      nota += `<tr><td colspan="2">&nbsp;&nbsp;${i.nama}</td></tr>`
+      nota += baris(`&nbsp;&nbsp;${i.jumlah} ${i.satuan} x <span class="nw">${formatRupiah(hargaSatuan)}</span>`, formatRupiah(i.subtotal))
+    })
   }
 
   nota += `<tr><td colspan="2"><div class="garis"></div></td></tr>`
@@ -94,11 +104,15 @@ export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
   const adaHP = data.nomorHP && data.nomorHP !== '-'
   const poinDidapat = data.poinDidapat || 0
   const poinDigunakan = data.poinDigunakan || 0
+  // Poin transaksi baru masuk saldo setelah LUNAS → selama belum lunas, jangan dihitung di saldo
+  // dan tandai "(setelah lunas)" biar pelanggan nggak mengira poinnya sudah masuk.
+  const belumLunas = (data.sisaBayar || 0) > 0
+  const poinMasuk = belumLunas ? 0 : poinDidapat
   if (adaHP && (poinDidapat > 0 || poinDigunakan > 0 || saldoPoinSekarang != null)) {
-    const poinSebelumnya = saldoPoinSekarang != null ? saldoPoinSekarang - poinDidapat + poinDigunakan : null
+    const poinSebelumnya = saldoPoinSekarang != null ? saldoPoinSekarang - poinMasuk + poinDigunakan : null
     nota += `<div class="garis"></div><p class="tengah"><strong>POIN MEMBER</strong></p><table>`
     if (poinSebelumnya != null) nota += baris('Poin sebelumnya', poinSebelumnya)
-    if (poinDidapat > 0) nota += baris('Poin transaksi', `+${poinDidapat}`)
+    if (poinDidapat > 0) nota += baris(belumLunas ? 'Poin transaksi<br />(masuk setelah lunas)' : 'Poin transaksi', `+${poinDidapat}`)
     if (poinDigunakan > 0) nota += baris('Poin digunakan', `−${poinDigunakan}`)
     if (saldoPoinSekarang != null) nota += baris('Poin sekarang', saldoPoinSekarang)
     nota += `</table>`

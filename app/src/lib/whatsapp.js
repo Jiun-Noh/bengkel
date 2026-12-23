@@ -71,13 +71,24 @@ export function teksNotaWA(r, saldoPoinSekarang) {
   const motor = r.jenisMotor && r.jenisMotor !== '-' ? r.jenisMotor : ''
   if (plat || motor) brs.push(`Motor: ${[plat, motor].filter(Boolean).join(' / ')}`)
   brs.push('────────────')
-  ;(r.items || []).forEach((i) => {
-    const satuan = i.hargaJual ?? (i.jumlah ? i.subtotal / i.jumlah : i.subtotal)
-    brs.push(`${i.nama}`)
-    brs.push(`  ${i.jumlah} x ${formatRupiah(satuan)} = ${formatRupiah(i.subtotal)}`)
-  })
-  if ((r.jasaItems || []).length > 0) r.jasaItems.forEach((j) => brs.push(`${j.nama} = ${formatRupiah(j.harga)}`))
-  else if (r.biayaJasa > 0) brs.push(`${r.namaJasa || 'Jasa'} = ${formatRupiah(r.biayaJasa)}`)
+  // Dikelompokkan JASA → BARANG (sama dengan nota cetak & popup detail), tiap kelompok ada subtotalnya
+  const jasa = (r.jasaItems || []).length > 0
+    ? r.jasaItems
+    : r.biayaJasa > 0 ? [{ nama: r.namaJasa || 'Jasa', harga: r.biayaJasa }] : []
+  const barang = r.items || []
+  if (jasa.length > 0) {
+    brs.push(`*🔧 JASA — ${formatRupiah(jasa.reduce((n, j) => n + (j.harga || 0), 0))}*`)
+    jasa.forEach((j) => brs.push(`• ${j.nama} = ${formatRupiah(j.harga)}`))
+  }
+  if (barang.length > 0) {
+    if (jasa.length > 0) brs.push('')
+    brs.push(`*📦 BARANG — ${formatRupiah(barang.reduce((n, i) => n + (i.subtotal || 0), 0))}*`)
+    barang.forEach((i) => {
+      const satuan = i.hargaJual ?? (i.jumlah ? i.subtotal / i.jumlah : i.subtotal)
+      brs.push(`• ${i.nama}`)
+      brs.push(`   ${i.jumlah} x ${formatRupiah(satuan)} = ${formatRupiah(i.subtotal)}`)
+    })
+  }
   brs.push('────────────')
   if (r.diskonPoin > 0) brs.push(`Diskon poin (${r.poinDigunakan} poin): −${formatRupiah(r.diskonPoin)}`)
   brs.push(`*TOTAL: ${formatRupiah(r.totalBayar)}*`)
