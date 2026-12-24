@@ -14,7 +14,7 @@ import { usePembelianQuery } from '../hooks/usePembelian'
 import { useRiwayatQuery } from '../hooks/useRiwayat'
 import InputHapus from '../components/common/InputHapus'
 
-const STOK_MINIM = 3
+const STOK_MINIM = 3 // "Menipis" = stok 1–3 (stok 0 cuma di ❌ Habis), diurutkan dari stok paling sedikit
 const FORM_KOSONG = { kode: '', nama: '', jenisMotor: '', satuan: 'PCS', hargaPokok: '', hargaJual: '', jumlahStok: '' }
 const FORM_JASA_KOSONG = { nama: '', harga: '' }
 
@@ -111,7 +111,10 @@ function BarangSection({ onRestock }) {
 
   const [filterStok, setFilterStok] = useState('semua') // 'semua' | 'menipis' | 'habis'
 
-  const jumlahMenipis = useMemo(() => barang.filter((b) => (b.stok || 0) <= STOK_MINIM).length, [barang])
+  // Menipis & Habis sengaja nggak tumpang tindih: Menipis = masih ada tapi tinggal sedikit (1..STOK_MINIM),
+  // Habis = 0 ke bawah. Barang habis cuma muncul di ❌ Habis.
+  const menipis = (b) => (b.stok || 0) > 0 && (b.stok || 0) <= STOK_MINIM
+  const jumlahMenipis = useMemo(() => barang.filter(menipis).length, [barang])
   const jumlahHabis = useMemo(() => barang.filter((b) => (b.stok || 0) <= 0).length, [barang])
 
   // Filter Menipis/Habis diurutkan dari stok paling sedikit, biar yang paling mendesak di atas.
@@ -123,7 +126,7 @@ function BarangSection({ onRestock }) {
         (b) => b.kode.includes(kata) || b.nama.toUpperCase().includes(kata) || (b.jenisMotor || '').toUpperCase().includes(kata),
       )
     }
-    if (filterStok === 'menipis') daftar = daftar.filter((b) => (b.stok || 0) <= STOK_MINIM)
+    if (filterStok === 'menipis') daftar = daftar.filter(menipis)
     if (filterStok === 'habis') daftar = daftar.filter((b) => (b.stok || 0) <= 0)
     if (filterStok !== 'semua') daftar = [...daftar].sort((a, b) => (a.stok || 0) - (b.stok || 0))
     return daftar
@@ -382,7 +385,7 @@ function BarangSection({ onRestock }) {
         <div style={{ display: 'flex', gap: 6, marginTop: 8, overflowX: 'auto', scrollbarWidth: 'none' }}>
           {[
             ['semua', `Semua ${barang.length}`, '#2563eb', 'Semua barang'],
-            ['menipis', `⚠️ Menipis ${jumlahMenipis}`, '#ea580c', `Stok ≤ ${STOK_MINIM}`],
+            ['menipis', `⚠️ Menipis ${jumlahMenipis}`, '#ea580c', STOK_MINIM === 1 ? 'Stok tinggal 1' : `Stok 1–${STOK_MINIM}`],
             ['habis', `❌ Habis ${jumlahHabis}`, '#dc2626', 'Stok habis'],
           ].map(([nilai, label, warna, judul]) => (
             <button

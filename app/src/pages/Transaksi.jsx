@@ -663,12 +663,22 @@ export default function TransaksiPage({ awal = null }) {
     setBaruDisimpan(hasilRiwayat)
     resetSemua()
     setSaving(false)
+    // Balik ke atas: kotak hijau "✅ Tersimpan" (🖨️ Cetak / 📄 Kirim PDF) ada di paling atas form, dan
+    // transaksi berikutnya juga mulai dari atas (nama pelanggan). Tanpa ini layar diam di tombol Simpan.
+    window.scrollTo({ top: 0, behavior: 'smooth' })
 
-    const infoPoin =
-      nomorHPBersih === '-'
-        ? ''
-        : `\n\n🎁 Poin digunakan: ${poinDigunakanNum}\n🎁 Poin didapat: ${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}`
-    notify(`✅ SELESAI!\nTotal Bayar: ${formatRupiah(totalBayarBersih)}\nDibayar: ${formatRupiah(dpNum)}\nSisa: ${formatRupiah(sisaCart)}${infoPoin}`)
+    // Pesan sengaja pendek (1–2 baris, cepat hilang): rinciannya sudah ada di kotak hijau "✅ Tersimpan" di atas
+    // form (lengkap dengan 🖨️ / 📄), jadi pesan ini nggak perlu lama-lama menutupi tab di atas.
+    const poinTeks = [
+      poinDigunakanNum > 0 ? `-${poinDigunakanNum}` : '',
+      poinAkanDidapat > 0 ? `+${poinAkanDidapat}${sisaCart > 0 ? ' (setelah lunas)' : ''}` : '',
+    ].filter(Boolean).join(' / ')
+    notify(
+      `✅ Tersimpan! ${formatRupiah(totalBayarBersih)} · ${sisaCart > 0 ? `Sisa ${formatRupiah(sisaCart)}` : 'Lunas'}` +
+        (nomorHPBersih !== '-' && poinTeks ? `\n🎁 Poin ${poinTeks}` : ''),
+      'success',
+      { lama: 2500 },
+    )
   }
 
   const dataTampil = useMemo(() => {
