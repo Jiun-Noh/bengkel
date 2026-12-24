@@ -51,8 +51,10 @@ export function isiNota(data, saldoPoinSekarang) {
 
   if (data.diskonPoin > 0) b.push({ t: 'baris', kiri: `Diskon Poin (${data.poinDigunakan} poin)`, kanan: `-${formatRupiah(data.diskonPoin)}` })
   b.push({ t: 'baris', kiri: 'TOTAL', kanan: formatRupiah(data.totalBayar), tebal: true })
-  if (data.uangdibayarkan > 0) {
-    b.push({ t: 'baris', kiri: 'Dibayar', kanan: formatRupiah(data.uangdibayarkan) }) // bukan "Total Bayar" — gampang ketuker sama TOTAL
+  // Masih ada sisa (belum bayar sama sekali / baru sebagian) → selalu tulis Dibayar & Sisa, biar pelanggan
+  // tahu berapa yang masih harus dibayar (termasuk "Dibayar Rp 0").
+  if ((data.sisaBayar || 0) > 0 || data.uangdibayarkan > 0) {
+    b.push({ t: 'baris', kiri: 'Dibayar', kanan: formatRupiah(data.uangdibayarkan || 0) }) // bukan "Total Bayar" — gampang ketuker sama TOTAL
     b.push({ t: 'baris', kiri: 'Sisa Bayar', kanan: formatRupiah(data.sisaBayar) })
   }
   b.push({ t: 'baris', kiri: 'Cara Bayar', kanan: data.caraBayar || 'Tunai' })
