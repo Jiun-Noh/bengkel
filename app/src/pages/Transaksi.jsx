@@ -8,7 +8,8 @@ import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
 import { cetakNota } from '../lib/cetakNota'
-import { linkWhatsApp, rapikanHP, teksNotaWA } from '../lib/whatsapp'
+import { rapikanHP } from '../lib/whatsapp'
+import { kirimNotaPDF, siapkanNotaPDF } from '../lib/notaPDF'
 import { mulaiSesiSimpan } from '../lib/pantauTulis'
 import Modal from '../components/common/Modal'
 import AksiPemilik from '../components/common/AksiPemilik'
@@ -726,6 +727,26 @@ export default function TransaksiPage({ awal = null }) {
     return { jumlah: dataTampil.length, total, sisa, tunai, qris, transfer, kartuDebit, kartuKredit }
   }, [dataTampil])
 
+  // Muat pembuat PDF di belakang layar sekali, biar tombol 📄 langsung membuka menu Bagikan
+  useEffect(() => {
+    const id = setTimeout(siapkanNotaPDF, 1500)
+    return () => clearTimeout(id)
+  }, [])
+
+  const sedangBuatPDF = useRef(false)
+  async function kirimPDF(r, saldo) {
+    if (sedangBuatPDF.current) return // ketukan dobel
+    sedangBuatPDF.current = true
+    try {
+      const hasil = await kirimNotaPDF(r, saldo, profil?.nama, confirm)
+      if (hasil === 'diunduh') notify('📄 Nota PDF sudah diunduh — kirim lewat WhatsApp dari file unduhan.')
+    } catch (err) {
+      notify('❌ Gagal membuat / membagikan nota PDF: ' + err.message, 'error')
+    } finally {
+      sedangBuatPDF.current = false
+    }
+  }
+
   async function hapus(r) {
     const items = r.items || []
     const ok = await confirm(
@@ -795,18 +816,13 @@ export default function TransaksiPage({ awal = null }) {
       <div className="card">
         {baruDisimpan && (() => {
           const saldo = hitungSaldoPoin(poinLedger, baruDisimpan.nomorHP, hariIniISO())
-          const wa = linkWhatsApp(baruDisimpan.nomorHP, teksNotaWA(baruDisimpan, saldo))
           return (
             <div style={{ margin: '0 0 12px', padding: '8px 10px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ flex: '1 1 180px' }}>
                 ✅ Tersimpan: <b>{isPelangganUmum(baruDisimpan.namaPelanggan) ? 'Umum' : baruDisimpan.namaPelanggan}</b> · {formatRupiah(baruDisimpan.totalBayar || 0)}
               </span>
               <button type="button" className="btn btn-blue btn-sm" onClick={() => cetakNota(baruDisimpan, saldo, profil?.nama)}>🖨️ Cetak</button>
-              {wa && (
-                <a className="btn btn-sm" href={wa} target="_blank" rel="noreferrer" style={{ background: '#25d366', textDecoration: 'none' }}>
-                  💬 Nota WA
-                </a>
-              )}
+              <button type="button" className="btn btn-sm" style={{ background: '#25d366' }} onClick={() => kirimPDF(baruDisimpan, saldo)}>📄 Kirim PDF</button>
               <button type="button" className="btn btn-sm" style={{ background: '#e5e7eb', color: '#333' }} onClick={() => setBaruDisimpan(null)} aria-label="Tutup">✕</button>
             </div>
           )
@@ -1379,12 +1395,9 @@ export default function TransaksiPage({ awal = null }) {
                 )
               }
               onHapus={() => hapus(r)}
-              linkWA={
-                // Filter ⏳ Belum Lunas → 💬 WA kirim pesan tagihan sisa bayar; selain itu kirim nota
-                hanyaBelumLunas && (r.sisaBayar || 0) > 0
-                  ? linkTagihWA(r)
-                  : linkWhatsApp(r.nomorHP, teksNotaWA(r, r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined))
-              }
+              // Filter ⏳ Belum Lunas → 💬 WA kirim pesan tagihan sisa bayar; selain itu 📄 kirim nota PDF
+              linkTagih={hanyaBelumLunas && (r.sisaBayar || 0) > 0 ? linkTagihWA(r) : null}
+              onKirimPDF={() => kirimPDF(r, r.id === riwayat[0]?.id ? hitungSaldoPoin(poinLedger, r.nomorHP, hariIniISO()) : undefined)}
             />
           ))}
         </div>
@@ -1678,7 +1691,7 @@ function DetailTransaksi({ r, poinLedger }) {
   )
 }
 
-function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkWA }) {
+function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkTagih, onKirimPDF }) {
   const uraian = [...(r.items || []).map((x) => `${x.nama}×${x.jumlah}`), ...(r.jasaItems || []).map((x) => x.nama)].join(', ') || r.namaJasa || 'Jasa'
   const lunas = (r.sisaBayar || 0) <= 0
   const adaPelanggan = !isPelangganUmum(r.namaPelanggan)
@@ -1734,10 +1747,12 @@ function KartuRiwayat({ r, onDetail, onUbah, onCetak, onHapus, linkWA }) {
         <button className="btn btn-blue btn-sm" style={tombol} onClick={onDetail} title="Detail">📋</button>
         <button className="btn btn-orange btn-sm" style={tombol} onClick={onUbah} title="Ubah / pelunasan">✏️</button>
         <button className="btn btn-blue btn-sm" style={tombol} onClick={onCetak} title="Cetak nota">🖨️</button>
-        {linkWA && (
-          <a className="btn btn-sm" href={linkWA} target="_blank" rel="noreferrer" style={{ ...tombol, background: '#25d366', textDecoration: 'none' }} title="Kirim nota lewat WhatsApp">
+        {linkTagih ? (
+          <a className="btn btn-sm" href={linkTagih} target="_blank" rel="noreferrer" style={{ ...tombol, background: '#25d366', textDecoration: 'none' }} title="Kirim pengingat bayar lewat WhatsApp">
             💬
           </a>
+        ) : (
+          <button className="btn btn-sm" style={{ ...tombol, background: '#25d366' }} onClick={onKirimPDF} title="Kirim nota PDF (WhatsApp, dll.)">📄</button>
         )}
         <AksiPemilik><button className="btn btn-red btn-sm" style={tombol} onClick={onHapus} title="Hapus">🗑️</button></AksiPemilik>
       </div>

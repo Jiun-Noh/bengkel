@@ -1,4 +1,5 @@
-import { formatRupiah, waktuSekarang } from './format'
+import { waktuSekarang } from './format'
+import { isiNota } from './isiNota'
 import { SHOP } from './shopInfo'
 
 // Tata letak sengaja tidak memakai lebar tetap: lebar mengikuti kertas yang dipilih di driver
@@ -30,16 +31,45 @@ td{vertical-align:top; padding:1px 0;}
 strong{font-weight:700;}
 `
 
-function baris(label, nilai, tebal = false) {
-  const l = tebal ? `<strong>${label}</strong>` : label
-  const n = tebal ? `<strong>${nilai}</strong>` : nilai
-  return `<tr><td>${l}</td><td class="kanan">${n}</td></tr>`
+// Teks dari data (nama pelanggan/barang) di-escape biar karakter & < > nggak merusak nota.
+const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+// "Rp 55.000" jangan sampai terpotong di tengah waktu turun baris
+const rp = (x) => esc(x).replace(/Rp /g, 'Rp&nbsp;')
+const tebalkan = (x, tebal) => (tebal ? `<strong>${x}</strong>` : x)
+const MENJOROK = '&nbsp;&nbsp;'
+
+// Baris isi nota (lihat isiNota.js) → HTML. Baris berturut-turut jenis baris/teks digabung ke satu <table>.
+function barisKeHTML(daftar) {
+  let html = ''
+  let diTabel = false
+  const bukaTabel = () => { if (!diTabel) { html += '<table>'; diTabel = true } }
+  const tutupTabel = () => { if (diTabel) { html += '</table>'; diTabel = false } }
+  daftar.forEach((r) => {
+    if (r.t === 'baris') {
+      bukaTabel()
+      const kiri = (r.menjorok ? MENJOROK : '') + rp(r.kiri).replace(/\n/g, '<br />')
+      html += `<tr><td>${tebalkan(kiri, r.tebal)}</td><td class="kanan">${tebalkan(rp(r.kanan), r.tebal)}</td></tr>`
+    } else if (r.t === 'teks') {
+      bukaTabel()
+      html += `<tr><td colspan="2">${r.menjorok ? MENJOROK : ''}${esc(r.teks)}</td></tr>`
+    } else if (r.t === 'spasi') {
+      bukaTabel()
+      html += '<tr><td colspan="2" style="height:6px"></td></tr>'
+    } else if (r.t === 'garis') {
+      if (diTabel) html += '<tr><td colspan="2"><div class="garis"></div></td></tr>'
+      else html += '<div class="garis"></div>'
+    } else {
+      tutupTabel()
+      if (r.t === 'info') html += `<p>${esc(r.label)}: ${tebalkan(esc(r.nilai), r.tebal)}</p>`
+      else if (r.t === 'judul') html += `<p class="tengah"><strong>${esc(r.teks)}</strong></p>`
+      else if (r.t === 'tengah') html += `<p class="tengah">${esc(r.teks)}</p>`
+    }
+  })
+  tutupTabel()
+  return html
 }
 
-// saldoPoinSekarang = saldo poin pelanggan SETELAH transaksi ini (opsional — cuma diisi
-// pas cetak nota langsung setelah transaksi selesai, biar "Poin sebelumnya/sekarang" akurat).
-// Kalau tidak diisi (mis. cetak ulang nota lama dari daftar riwayat), cuma tampilkan
-// poin didapat/dipakai di transaksi itu saja, tanpa baris saldo (biar tidak menyesatkan).
+// saldoPoinSekarang: lihat isiNota.js.
 // namaPencetak = nama akun yang lagi login pas tombol cetak ditekan (ditampilkan sebagai "Kasir"
 // di footer nota, beda dari data.tgl yang merupakan waktu transaksi dibuat, bukan waktu cetak).
 export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
@@ -52,76 +82,7 @@ export function cetakNota(data, saldoPoinSekarang, namaPencetak) {
   if (SHOP.telepon) nota += `<p>Telp: ${SHOP.telepon}</p>`
   nota += `</div><div class="garis"></div>`
 
-  if (data.noTransaksi) nota += `<p>No. Transaksi: <strong>${data.noTransaksi}</strong></p>`
-  nota += `<p>Tanggal: ${data.tgl}</p>`
-  nota += `<p>Pelanggan: ${data.namaPelanggan}</p>`
-  nota += `<p>HP: ${data.nomorHP || '-'}</p>`
-  // Plat/motor kosong ("-") nggak usah dicetak "- / -" — cuma bagian yang ada
-  const plat = data.platKendaraan && data.platKendaraan !== '-' ? data.platKendaraan : ''
-  const motor = data.jenisMotor && data.jenisMotor !== '-' ? data.jenisMotor : ''
-  if (plat || motor) nota += `<p>Plat/Motor: ${[plat, motor].filter(Boolean).join(' / ')}</p>`
-  nota += `<div class="garis"></div>`
-
-  nota += `<table>${baris('URAIAN', 'SUBTOTAL', true)}<tr><td colspan="2"><div class="garis"></div></td></tr>`
-
-  // Dikelompokkan JASA → BARANG (sama dengan popup detail), tiap kelompok ada judul + subtotalnya.
-  // Judul cuma teks (tanpa emoji) — emoji jadi buram di printer thermal.
-  const jasa = (data.jasaItems || []).length > 0
-    ? data.jasaItems
-    : data.biayaJasa > 0 ? [{ nama: data.namaJasa || 'Jasa', harga: data.biayaJasa }] : []
-  const barang = data.items || []
-
-  if (jasa.length > 0) {
-    nota += baris('JASA', formatRupiah(jasa.reduce((n, j) => n + (j.harga || 0), 0)), true)
-    jasa.forEach((j) => {
-      nota += baris(`&nbsp;&nbsp;${j.nama}`, formatRupiah(j.harga))
-    })
-  }
-
-  if (barang.length > 0) {
-    if (jasa.length > 0) nota += `<tr><td colspan="2" style="height:6px"></td></tr>`
-    nota += baris('BARANG', formatRupiah(barang.reduce((n, i) => n + (i.subtotal || 0), 0)), true)
-    barang.forEach((i) => {
-      const hargaSatuan = i.hargaJual ?? (i.jumlah ? i.subtotal / i.jumlah : i.subtotal)
-      nota += `<tr><td colspan="2">&nbsp;&nbsp;${i.nama}</td></tr>`
-      nota += baris(`&nbsp;&nbsp;${i.jumlah} ${i.satuan} x <span class="nw">${formatRupiah(hargaSatuan)}</span>`, formatRupiah(i.subtotal))
-    })
-  }
-
-  nota += `<tr><td colspan="2"><div class="garis"></div></td></tr>`
-
-  if (data.diskonPoin > 0) {
-    nota += baris(`Diskon Poin (${data.poinDigunakan} poin)`, `−${formatRupiah(data.diskonPoin)}`)
-  }
-
-  nota += baris('TOTAL', formatRupiah(data.totalBayar), true)
-
-  if (data.uangdibayarkan > 0) {
-    nota += baris('Dibayar', formatRupiah(data.uangdibayarkan)) // bukan "Total Bayar" — gampang ketuker sama TOTAL
-    nota += baris('Sisa Bayar', formatRupiah(data.sisaBayar))
-  }
-
-  nota += baris('Cara Bayar', data.caraBayar)
-  nota += `</table>`
-
-  const adaHP = data.nomorHP && data.nomorHP !== '-'
-  const poinDidapat = data.poinDidapat || 0
-  const poinDigunakan = data.poinDigunakan || 0
-  // Poin transaksi baru masuk saldo setelah LUNAS → selama belum lunas, jangan dihitung di saldo
-  // dan tandai "(setelah lunas)" biar pelanggan nggak mengira poinnya sudah masuk.
-  const belumLunas = (data.sisaBayar || 0) > 0
-  const poinMasuk = belumLunas ? 0 : poinDidapat
-  if (adaHP && (poinDidapat > 0 || poinDigunakan > 0 || saldoPoinSekarang != null)) {
-    const poinSebelumnya = saldoPoinSekarang != null ? saldoPoinSekarang - poinMasuk + poinDigunakan : null
-    nota += `<div class="garis"></div><p class="tengah"><strong>POIN MEMBER</strong></p><table>`
-    if (poinSebelumnya != null) nota += baris('Poin sebelumnya', poinSebelumnya)
-    if (poinDidapat > 0) nota += baris(belumLunas ? 'Poin transaksi<br />(masuk setelah lunas)' : 'Poin transaksi', `+${poinDidapat}`)
-    if (poinDigunakan > 0) nota += baris('Poin digunakan', `−${poinDigunakan}`)
-    if (saldoPoinSekarang != null) nota += baris('Poin sekarang', saldoPoinSekarang)
-    nota += `</table>`
-  }
-
-  nota += `<div class="garis"></div><p class="tengah">Terima kasih telah mempercayakan perawatan motor Anda kepada kami.</p>`
+  nota += barisKeHTML(isiNota(data, saldoPoinSekarang))
 
   if (namaPencetak) {
     nota += `<div class="garis"></div><p style="font-size:11px; color:#555;">Dicetak: ${waktuSekarang()}<br />Kasir: ${namaPencetak}</p>`
