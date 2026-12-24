@@ -10,7 +10,8 @@ export const DAFTAR_PEMBARUAN = [
     versi: '2026-12-25',
     tanggal: '25 Desember 2026',
     item: [
-      { teks: '📄 Kirim nota sekarang sebagai PDF: ketuk 📄 → menu Bagikan → pilih WhatsApp → pilih pelanggan → kirim. Nggak perlu lagi cetak → simpan PDF → lampirkan manual. (Di filter ⏳ Belum Lunas, tombol 💬 tetap kirim pesan pengingat bayar.)' },
+      { teks: '📄 Kirim nota sekarang sebagai PDF — nggak perlu lagi cetak → simpan PDF → lampirkan manual. Pelanggan yang ada No. HP (pelanggan baru juga, nggak perlu disimpan di kontak): ketuk 📄 → chat WhatsApp pelanggan langsung terbuka dengan salam → kirim → balik ke app → "Ya, Lanjutkan" → pilih WhatsApp → pelanggannya ada di paling atas → kirim. Tanpa No. HP: ketuk 📄 → pilih WhatsApp → pilih penerima. (Di filter ⏳ Belum Lunas, tombol 💬 tetap kirim pesan pengingat bayar.)' },
+      { teks: '🧾 Nota transaksi yang belum dibayar sama sekali sekarang juga menulis "Dibayar Rp 0" dan "Sisa Bayar" — pelanggan langsung tahu berapa yang harus dibayar.' },
       { teks: '✅ Habis simpan transaksi, layar otomatis balik ke atas: di kotak hijau "Tersimpan" langsung ada 🖨️ Cetak dan 📄 Kirim PDF — nggak perlu pindah ke Riwayat. Pesan "Tersimpan" juga lebih singkat & cepat hilang.' },
       { teks: '⚠️ Katalog: filter Menipis sekarang cuma barang yang stoknya tinggal 1–3 (paling sedikit di atas). Barang yang stoknya 0 ada di ❌ Habis saja, jadi nggak dobel.' },
       { teks: '💡 Sudah jauh di bawah daftar Katalog? Ketuk lagi 🗂️ Katalog di menu bawah → langsung balik ke atas (ke kolom cari & filter).' },

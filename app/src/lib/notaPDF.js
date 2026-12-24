@@ -143,15 +143,19 @@ export async function buatNotaPDF(data, saldoPoinSekarang, namaPencetak) {
   return doc.output('blob')
 }
 
-// Buat PDF lalu buka menu Bagikan (WhatsApp dll.). HP/browser yang nggak bisa membagikan file →
-// PDF-nya diunduh. Hasil: 'dibagikan' | 'batal' | 'diunduh'.
-// tanya(pesan) → Promise<boolean> (dialog konfirmasi app): dipakai kalau browser menolak membuka menu
-// Bagikan karena PDF-nya kelamaan dibuat — ketukan "Ya" di dialog jadi ketukan baru yang sah.
-export async function kirimNotaPDF(data, saldoPoinSekarang, namaPencetak, tanya) {
+// PDF siap kirim: { file, blob }. Bisa dibuat duluan (mis. selagi pengguna di WhatsApp) lalu dibagikan nanti.
+export async function buatFileNota(data, saldoPoinSekarang, namaPencetak) {
   const blob = await buatNotaPDF(data, saldoPoinSekarang, namaPencetak)
   const nama = `Nota-${(data.noTransaksi || 'KSM').replace(/[^\w-]+/g, '_')}.pdf`
-  const file = new File([blob], nama, { type: 'application/pdf' })
-  const bagikan = () => navigator.share({ files: [file], title: nama })
+  return { blob, file: new File([blob], nama, { type: 'application/pdf' }) }
+}
+
+// Buka menu Bagikan (WhatsApp dll.) untuk PDF yang sudah jadi. HP/browser yang nggak bisa membagikan
+// file → PDF-nya diunduh. Hasil: 'dibagikan' | 'batal' | 'diunduh'.
+// tanya(pesan) → Promise<boolean> (dialog konfirmasi app): dipakai kalau browser menolak membuka menu
+// Bagikan karena kelamaan sejak ketukan — ketukan "Ya" di dialog jadi ketukan baru yang sah.
+export async function bagikanNota({ file, blob }, tanya) {
+  const bagikan = () => navigator.share({ files: [file], title: file.name })
 
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -173,10 +177,14 @@ export async function kirimNotaPDF(data, saldoPoinSekarang, namaPencetak, tanya)
 
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = nama
+  a.download = file.name
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   return 'diunduh'
+}
+
+export async function kirimNotaPDF(data, saldoPoinSekarang, namaPencetak, tanya) {
+  return bagikanNota(await buatFileNota(data, saldoPoinSekarang, namaPencetak), tanya)
 }

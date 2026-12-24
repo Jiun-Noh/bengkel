@@ -8,8 +8,9 @@ import { useUI } from '../contexts/UIContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatRupiah, kapitalNama, kapitalKode, waktuSekarang } from '../lib/format'
 import { cetakNota } from '../lib/cetakNota'
-import { rapikanHP } from '../lib/whatsapp'
-import { kirimNotaPDF, siapkanNotaPDF } from '../lib/notaPDF'
+import { linkWhatsApp, rapikanHP, teksSalamNota } from '../lib/whatsapp'
+import { bagikanNota, buatFileNota, kirimNotaPDF, siapkanNotaPDF } from '../lib/notaPDF'
+import { SHOP } from '../lib/shopInfo'
 import { mulaiSesiSimpan } from '../lib/pantauTulis'
 import Modal from '../components/common/Modal'
 import AksiPemilik from '../components/common/AksiPemilik'
@@ -744,11 +745,31 @@ export default function TransaksiPage({ awal = null }) {
   }, [])
 
   const sedangBuatPDF = useRef(false)
+  // 📄 Kirim nota PDF. WhatsApp nggak bisa dikirimi file langsung ke nomor tertentu, jadi kalau ada No. HP:
+  // 1) buka chat WA ke nomor pelanggan dengan salam singkat (pelanggan baru pun nggak perlu disimpan di kontak),
+  // 2) setelah balik ke app → "Lanjut kirim PDF?" → menu Bagikan, pelanggan sudah di paling atas (chat terbaru).
+  // Tanpa No. HP → langsung menu Bagikan.
   async function kirimPDF(r, saldo) {
     if (sedangBuatPDF.current) return // ketukan dobel
     sedangBuatPDF.current = true
     try {
-      const hasil = await kirimNotaPDF(r, saldo, profil?.nama, confirm)
+      const wa = linkWhatsApp(r.nomorHP, teksSalamNota(r, SHOP.nama))
+      let hasil
+      if (!wa) {
+        hasil = await kirimNotaPDF(r, saldo, profil?.nama, confirm)
+      } else {
+        // Harus dibuka SEBELUM menunggu apa pun (masih dalam ketukan), kalau nggak diblokir browser
+        window.open(wa, '_blank', 'noopener')
+        const fileJanji = buatFileNota(r, saldo, profil?.nama) // dibuat selagi pengguna di WhatsApp
+        fileJanji.catch(() => {})
+        const nama = isPelangganUmum(r.namaPelanggan) ? 'pelanggan' : r.namaPelanggan
+        const lanjut = await confirm(
+          `💬 Chat WhatsApp ${nama} sudah dibuka — kirim salamnya dulu, lalu kembali ke sini.\n\n` +
+            `📄 Lanjut kirim nota PDF?\n(Di daftar WhatsApp, pilih ${nama} — ada di paling atas)`,
+        )
+        if (!lanjut) return
+        hasil = await bagikanNota(await fileJanji, confirm)
+      }
       if (hasil === 'diunduh') notify('📄 Nota PDF sudah diunduh — kirim lewat WhatsApp dari file unduhan.')
     } catch (err) {
       notify('❌ Gagal membuat / membagikan nota PDF: ' + err.message, 'error')

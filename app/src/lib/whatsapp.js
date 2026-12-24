@@ -47,3 +47,14 @@ export function linkWhatsApp(hp, pesan) {
   const nomor = nomorWhatsApp(hp)
   return nomor ? `https://wa.me/${nomor}?text=${encodeURIComponent(pesan)}` : null
 }
+
+function sapaanPelanggan(nama) {
+  const n = (nama || '').trim()
+  return !n || ['-', 'UMUM', 'UNKNOWN'].includes(n.toUpperCase()) ? 'Kak' : `Kak ${n}`
+}
+
+// Salam singkat yang dikirim dulu sebelum nota PDF (lihat kirimPDF di Transaksi.jsx): bikin chat dengan
+// nomor pelanggan (walau belum disimpan di kontak), jadi di menu Bagikan pelanggannya ada di paling atas.
+export function teksSalamNota(r, namaBengkel) {
+  return `Halo ${sapaanPelanggan(r.namaPelanggan)} 🙏 Berikut nota servis${r.noTransaksi ? ' ' + r.noTransaksi : ''} dari ${namaBengkel}. Terima kasih!`
+}
